@@ -1,4 +1,5 @@
 import os
+from urllib.parse import urlparse
 
 import ollama
 
@@ -24,6 +25,36 @@ def ask_llm(prompt, system=None):
     # think=False turns off the slow "reasoning" mode of models like qwen3
     response = ollama.chat(model=CHAT_MODEL, messages=messages, options=OPTIONS, think=False)
     return response.message.content.strip()
+
+
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
+
+
+def is_local_host(host):
+    # OLLAMA_HOST can look like "127.0.0.1:11434", "http://localhost:11434" or ":11434" (empty = this computer)
+    if not host:
+        return True
+    if "://" not in host:
+        host = "http://" + host  # urlparse only finds the host name after a scheme
+    name = urlparse(host).hostname  # exact name, so "localhost.evil.com" is not "localhost"
+    return name is None or name in LOCAL_HOSTS
+
+
+def setup_problem():
+    # Returns a message if something would stop the app from working locally, else None
+    host = os.getenv("OLLAMA_HOST", "")
+    if not is_local_host(host):
+        return f"OLLAMA_HOST is set to `{host}`, another machine. Unset it so your chat stays on this computer."
+
+    try:
+        installed = [m.model for m in ollama.list().models]
+    except Exception as error:  # connection errors differ by OS, so catch them all
+        return f"Can't reach Ollama ({error}). Start the Ollama app (or run `ollama serve`) and reload."
+
+    for model in [CHAT_MODEL, EMBED_MODEL]:
+        if model not in installed and f"{model}:latest" not in installed:
+            return f"Model `{model}` is missing. Download it with `ollama pull {model}` and reload."
+    return None
 
 
 def embed(texts, prefix):

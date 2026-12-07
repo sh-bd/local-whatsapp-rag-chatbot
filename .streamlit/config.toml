@@ -1,0 +1,8 @@
+# Privacy: keep everything on this computer
+[server]
+address = "localhost"  # only this computer can open the app (not others on the same Wi-Fi)
+headless = false
+maxUploadSize = 50  # MB; a chat exported without media is far smaller
+
+[browser]
+gatherUsageStats = false  # don't send Streamlit usage statistics anywhere

@@ -3,6 +3,7 @@ import io
 import os
 import re
 import zipfile
+import zlib
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -191,23 +192,31 @@ def parse_chat(text):
     return messages
 
 
+def pick_chat_file(zf):
+    # The chat .txt inside an exported zip (which may also hold photos and other shared files)
+    txt_files = []
+    for name in zf.namelist():
+        if name.lower().endswith(".txt") and not name.startswith("__MACOSX"):  # __MACOSX = Finder junk
+            txt_files.append(name)
+
+    if not txt_files:
+        raise ValueError("No chat .txt file found in the zip")
+
+    # iPhone names it "_chat.txt", Android "WhatsApp Chat with ....txt"; prefer those over other shared .txt files
+    for name in txt_files:
+        base = os.path.basename(name)
+        if base == "_chat.txt" or base.startswith("WhatsApp Chat"):
+            return name
+    return txt_files[0]
+
+
 def find_chat_in_zip(data):
     # Returns the bytes of the chat .txt inside an exported .zip
-    with zipfile.ZipFile(io.BytesIO(data)) as zf:
-        txt_files = []
-        for name in zf.namelist():
-            if name.lower().endswith(".txt") and not name.startswith("__MACOSX"):  # __MACOSX = Finder junk
-                txt_files.append(name)
-
-        if not txt_files:
-            raise ValueError("No chat .txt file found in the zip")
-
-        # iPhone names it "_chat.txt", Android "WhatsApp Chat with ....txt"; prefer those over other shared .txt files
-        for name in txt_files:
-            base = os.path.basename(name)
-            if base == "_chat.txt" or base.startswith("WhatsApp Chat"):
-                return zf.read(name)
-        return zf.read(txt_files[0])
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            return zf.read(pick_chat_file(zf))
+    except (zipfile.BadZipFile, zlib.error):  # not a zip, or damaged inside (bad checksum or compressed data)
+        raise ValueError("This zip file can't be opened. Export the chat again and upload the new file.")
 
 
 def read_export(file_name, data):
