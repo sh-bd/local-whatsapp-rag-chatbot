@@ -206,3 +206,29 @@ def test_utf16_and_bad_bytes_are_read():
 
     broken = b"03/11/2026, 18:40 - A: caf\xe9"
     assert parse_chat(read_export("chat.txt", broken))[0].text.startswith("caf")
+
+
+def test_corrupt_zip_gives_clear_error():
+    with pytest.raises(ValueError, match="can't be opened"):
+        read_export("chat.zip", b"this is not a zip")
+
+
+def test_damaged_zip_gives_clear_error():
+    # A real zip whose content is broken (bad checksum)
+    data = bytearray(make_zip({"_chat.txt": "[3/11/26, 18:40:00] A: " + "hello " * 50}))
+    position = data.find(b"hello")
+    data[position] ^= 0xFF  # flip one byte inside the stored text
+    with pytest.raises(ValueError, match="can't be opened"):
+        read_export("chat.zip", bytes(data))
+
+
+def test_damaged_compressed_zip_gives_clear_error():
+    # Broken compressed data fails inside zlib, not with a checksum error
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("_chat.txt", "[3/11/26, 18:40:00] A: " + "hello " * 50)
+    data = bytearray(buffer.getvalue())
+    start = 30 + len("_chat.txt")  # compressed data starts after the 30-byte header and the file name
+    data[start] = 0xFF  # invalid block type for zlib
+    with pytest.raises(ValueError, match="can't be opened"):
+        read_export("chat.zip", bytes(data))

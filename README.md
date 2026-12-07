@@ -8,10 +8,13 @@ Built for real chats: iPhone and Android exports, multi-line messages, shared fi
 
 ## Features
 
+- **Web app (Streamlit)**: upload a `.zip` or `.txt` export, then use the **Ask**, **Summary** and **Stats** tabs.
 - **Chat summary**: overview, key topics, a month-by-month timeline, decisions and who said what (map-reduce over long chats).
 - **Question answering (RAG)**: ask anything about the chat and get a short answer with citations like `(Tanvir, 2026-11-03)`.
 - **Hybrid search**: meaning (embeddings) + keywords (BM25), combined with Reciprocal Rank Fusion.
 - **Says "I couldn't find it"** instead of guessing; clearly off-topic questions skip the model entirely.
+- **Chat stats**: messages per person, per month and by hour of day, busiest day, active days.
+- **Private by default**: the app only listens on `localhost`, Streamlit usage statistics are off, and it refuses an `OLLAMA_HOST` that points to another machine.
 - **Evaluation script**: scores search and answers against a question set, so every change is measured.
 - **Robust parser**: `.zip` or `.txt` exports, DD/MM and MM/DD dates, 12h/24h times, hidden Unicode marks, system messages, media placeholders, deleted messages.
 
@@ -30,6 +33,9 @@ WhatsApp export (.zip / .txt)
               qa.py: Reciprocal Rank Fusion -> top 5 chunks -> qwen3:8b -> answer + sources
 
    summarizer.py: notes per chunk (map) -> merge notes (reduce) -> final structured summary
+   stats.py:      counts per person / month / hour
+
+   app.py (Streamlit): upload -> Ask | Summary | Stats tabs
 ```
 
 ## Tech stack
@@ -40,7 +46,8 @@ WhatsApp export (.zip / .txt)
 | Embeddings | `nomic-embed-text` via Ollama | Small and fast, runs locally |
 | Vector DB | ChromaDB (on disk) | No server needed; index is reused between runs |
 | Keyword search | Hand-written BM25 | ~100 lines, no extra dependency |
-| Tests | pytest (89 tests) | The LLM is faked in tests, so they run in under a second |
+| UI | Streamlit | A full web app in plain Python |
+| Tests | pytest (116 tests, incl. Streamlit `AppTest`) | Ollama is faked in tests, so they run in about two seconds |
 
 No LangChain on purpose: the RAG pipeline is plain Python, so every step is visible and explainable.
 
@@ -63,6 +70,22 @@ pip install -r requirements.txt
 Put the `.zip` in a `data/` folder (git-ignored, so real chats are never committed).
 
 ## Usage
+
+### Web app
+
+```bash
+streamlit run app.py
+```
+
+Open http://localhost:8501, upload the exported `.zip` (or `.txt`) in the sidebar, then:
+
+- **Ask**: type a question; the answer cites `(sender, date)` and *Sources* shows the exact messages used.
+- **Summary**: click *Generate summary* (long chats take a few minutes; inputs stay disabled until it finishes).
+- **Stats**: charts of who talks most, when, and how the chat evolved over months.
+
+The app checks on start that Ollama is running and both models are downloaded, and says what to do if not.
+
+### Command line
 
 ```bash
 # Ask questions (type an empty line or press Ctrl-D to quit)
@@ -117,17 +140,15 @@ The sample chat is small (2 chunks), so it checks the pipeline works but can't s
 - **Overlapping chunks** (~1500 chars, 3 messages of overlap) keep a question and its reply together. Each chunk remembers which messages it holds, so the prompt contains every message once, in chat order.
 - **Citations and refusal.** The prompt asks for `(sender, date)` after each fact and "couldn't find it" when the excerpts don't answer the question.
 - **Map-reduce summary.** Long chats are summarized in parts, then merged, with a hard limit on merge rounds and prompt size so it can never loop or silently overflow the context.
+- **One model job at a time in the UI.** Streamlit reruns the whole script on every click, which would cancel a long answer or summary. The app draws every tab first with inputs disabled, then runs the model job, then reruns once with the result, so nothing is lost or answered twice.
+- **Safe rendering.** Model output is Markdown, but images are turned into plain links (a browser would load an image URL right away, which could leak chat text), and chat messages are always shown as plain text.
 - **Index caching.** The ChromaDB collection name is a hash of the chat text plus the settings, so reloading the same chat takes ~0.1 s, and changing settings rebuilds automatically.
-
-## Known limitations
-
-- Synonyms in Banglish are hard: "deadline" vs "last date" is still missed by both search methods.
-- An 8B model sometimes misreads Banglish even when search finds the right messages.
-- Command line only for now.
 
 ## Project structure
 
 ```
+app.py                Streamlit web app (Ask / Summary / Stats tabs)
+.streamlit/config.toml  privacy settings: localhost only, no usage statistics
 src/
   parser.py           WhatsApp export -> messages
   chunker.py          messages -> chunks
@@ -137,6 +158,7 @@ src/
   qa.py               hybrid retrieval + question answering (CLI)
   summarizer.py       map-reduce summary (CLI)
   evaluate.py         search / answer evaluation (CLI)
+  stats.py            message counts for the Stats tab
 tests/                pytest suite (run: pytest -q)
 sample_data/          fake demo chat + its evaluation questions
 ```
