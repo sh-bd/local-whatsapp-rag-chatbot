@@ -16,15 +16,28 @@ EMBED_MODEL = "nomic-embed-text"
 OPTIONS = {"num_ctx": 12288, "temperature": 0.2}
 
 
-def ask_llm(prompt, system=None):
+def build_messages(prompt, system=None):
     messages = []
     if system:
         messages.append({"role": "system", "content": system})
     messages.append({"role": "user", "content": prompt})
+    return messages
 
-    # think=False turns off the slow "reasoning" mode of models like qwen3
-    response = ollama.chat(model=CHAT_MODEL, messages=messages, options=OPTIONS, think=False)
+
+def ask_llm(prompt, system=None):
+    # Waits for the whole answer. think=False turns off the slow "reasoning" mode of models like qwen3
+    response = ollama.chat(model=CHAT_MODEL, messages=build_messages(prompt, system), options=OPTIONS, think=False)
     return response.message.content.strip()
+
+
+def stream_llm(prompt, system=None):
+    # Yields the answer piece by piece (a few characters each) while the model is still writing it
+    stream = ollama.chat(
+        model=CHAT_MODEL, messages=build_messages(prompt, system), options=OPTIONS, think=False, stream=True
+    )
+    for part in stream:
+        if part.message.content:  # the last part only says "done" and has no text
+            yield part.message.content
 
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1"}
@@ -55,6 +68,13 @@ def setup_problem():
         if model not in installed and f"{model}:latest" not in installed:
             return f"Model `{model}` is missing. Download it with `ollama pull {model}` and reload."
     return None
+
+
+def print_stream(pieces):
+    # Terminal version of streaming: print each piece as soon as it arrives
+    for piece in pieces:
+        print(piece, end="", flush=True)
+    print()
 
 
 def embed(texts, prefix):

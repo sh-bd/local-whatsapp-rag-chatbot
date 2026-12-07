@@ -5,9 +5,9 @@ import pandas as pd
 import streamlit as st
 
 from src.llm import CHAT_MODEL, EMBED_MODEL, setup_problem
-from src.qa import answer_question, load_chat
+from src.qa import load_chat, stream_answer
 from src.stats import chat_stats
-from src.summarizer import summarize_chat
+from src.summarizer import stream_summary
 
 BAR_COLOR = "#257de0"  # one color for every single-series chart
 MAX_PEOPLE_IN_CHART = 15
@@ -21,6 +21,22 @@ def safe_markdown(text):
     # "$" is escaped so "$20 and $30" isn't shown as a math formula.
     text = re.sub(r"!+\[", "[", text)
     return text.replace("$", "\\$")
+
+
+def show_stream(pieces, turn=None):
+    # Shows the model's text while it is written, with a cursor at the end. safe_markdown runs on
+    # the whole text every time, so "!" and "[" arriving in separate pieces can't form an image.
+    # If a chat turn is given, its answer grows with the text, so a stopped answer keeps what was written.
+    box = st.empty()
+    box.caption("Thinking...")  # until the first piece arrives
+    text = ""
+    for piece in pieces:
+        text += piece
+        if turn is not None:
+            turn["answer"] = text.strip()
+        box.markdown(safe_markdown(text) + " ▌")
+    box.markdown(safe_markdown(text))
+    return text.strip()
 
 
 def init_state():
@@ -87,8 +103,10 @@ def show_turn(turn):
     with st.chat_message("assistant"):
         if turn["failed"]:
             st.error(turn["answer"])
-        else:
+        elif turn["answer"]:  # empty if stopped before the first word
             st.markdown(safe_markdown(turn["answer"]))
+        if turn["stopped"]:
+            st.caption("⏹ Stopped")
         if turn["hits"]:
             show_sources(turn["hits"])
 
@@ -120,6 +138,9 @@ def summary_tab():
     if st.session_state.summary_error:
         st.error(st.session_state.summary_error)
 
+    if st.session_state.summary_requested:
+        return st.container()  # the new summary is written here; the old one would push it out of view
+
     if st.session_state.summary is None:
         st.write("A structured summary of the whole chat: overview, topics, timeline, decisions and who said what.")
         st.button("Generate summary", type="primary", on_click=request_summary, disabled=st.session_state.busy)
@@ -129,35 +150,48 @@ def summary_tab():
     return st.container()
 
 
-def answer_pending_question(chat, space):
-    question = st.session_state.pending_question
+def answer_pending_question(chat, question, space):
+    # Saved before the model starts and filled in while it writes. "stopped" stays True
+    # unless the answer is finished, so a stopped run leaves a turn marked as stopped.
+    turn = {"question": question, "answer": "", "hits": [], "failed": False, "stopped": True}
+    st.session_state.history.append(turn)
+
     with space:
         with st.chat_message("user"):
             st.text(question)
-        with st.chat_message("assistant"):
-            with st.spinner("Searching the chat and thinking..."):
-                try:
-                    answer, hits = answer_question(chat, question)
-                    failed = False
-                except Exception:
-                    answer, hits, failed = MODEL_ERROR, [], True
-    st.session_state.history.append({"question": question, "answer": answer, "hits": hits, "failed": failed})
+        reply = st.chat_message("assistant")
+        # Streamlit ends the running script when any button is clicked; all other inputs are disabled
+        # while the model works, so this is the one way to end the run (and the model's stream with it)
+        st.button("⏹ Stop", key="stop_answer", help="Stop the model. The text written so far is kept.")
+        with reply:
+            try:
+                with st.spinner("Searching the chat..."):
+                    pieces, turn["hits"] = stream_answer(chat, question)
+                show_stream(pieces, turn)
+                turn["stopped"] = False
+            except Exception:  # Ollama stopped, before or while writing
+                turn.update(answer=MODEL_ERROR, hits=[], failed=True, stopped=False)
 
 
 def write_summary(chat, space):
     with space:
-        st.caption("You can switch tabs; buttons are disabled until the summary is ready.")
+        st.caption("You can switch tabs while the summary is written.")
+        # Stopping cancels the summary (a half summary isn't useful); any earlier summary comes back.
+        # While notes are taken, Streamlit can only stop between parts, so it may take a moment.
+        st.button("⏹ Stop", key="stop_summary", help="Cancel this summary (after the part being read).")
         progress = st.progress(0.0, text="Reading the chat...")
 
         def show_progress(done, total):
             progress.progress(done / total, text=f"Taking notes... part {done}/{total}")
 
         try:
-            with st.spinner("Writing the summary (long chats take a few minutes)..."):
-                st.session_state.summary = summarize_chat(chat.messages, show_progress)
+            with st.spinner("Taking notes on the chat (long chats take a few minutes)..."):
+                pieces = stream_summary(chat.messages, show_progress)
+            progress.empty()  # notes are done; now the summary appears as it is written
+            st.session_state.summary = show_stream(pieces)
         except Exception:
+            progress.empty()
             st.session_state.summary_error = MODEL_ERROR
-        progress.empty()
 
 
 def stats_tab(chat):
@@ -247,13 +281,16 @@ def main():
     # 2. Then do the slow model work (at most one job per run)
     if not st.session_state.busy:
         return
-    try:
-        if st.session_state.pending_question:
-            answer_pending_question(chat, answer_space)
-        elif st.session_state.summary_requested:
-            write_summary(chat, summary_space)
-    finally:
-        clear_work()  # runs even if the user presses Stop, so busy can't get stuck
+    question = st.session_state.pending_question
+    summary_requested = st.session_state.summary_requested
+    # Take the job off the list BEFORE starting it: after a Stop click this run can't change
+    # session_state any more (Streamlit ends the run at every access), so clearing it afterwards
+    # would never happen and the next run would start the same job again
+    clear_work()
+    if question:
+        answer_pending_question(chat, question, answer_space)
+    elif summary_requested:
+        write_summary(chat, summary_space)
     st.rerun()  # redraw with the result and the inputs enabled again
 
 

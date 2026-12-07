@@ -38,3 +38,39 @@ def test_local_host_check():
         assert llm.is_local_host(host), host
     for host in ["localhost.evil.com", "127.0.0.1.evil.com:11434", "http://localhost@evil.com", "http://evil.com/localhost"]:
         assert not llm.is_local_host(host), host
+
+
+def test_stream_llm_yields_text_pieces(monkeypatch):
+    seen = {}
+
+    def fake_chat(**kwargs):
+        seen.update(kwargs)
+        parts = ["Hel", "lo", ""]  # the last part has no text, like Ollama's final "done" part
+        return iter([SimpleNamespace(message=SimpleNamespace(content=p)) for p in parts])
+
+    monkeypatch.setattr(llm.ollama, "chat", fake_chat)
+    assert list(llm.stream_llm("hi", "be short")) == ["Hel", "lo"]
+    assert seen["stream"] is True
+    assert seen["think"] is False
+    assert seen["messages"][0] == {"role": "system", "content": "be short"}
+
+
+def test_stopping_the_stream_closes_the_connection(monkeypatch):
+    # When the app stops reading (Stop button), the Ollama request must be closed so the model stops
+    closed = []
+
+    def fake_chat(**kwargs):
+        def parts():
+            try:
+                for p in ["a", "b", "c"]:
+                    yield SimpleNamespace(message=SimpleNamespace(content=p))
+            finally:
+                closed.append(True)  # like ollama's "with client.stream(...)" ending
+
+        return parts()
+
+    monkeypatch.setattr(llm.ollama, "chat", fake_chat)
+    pieces = llm.stream_llm("hi")
+    assert next(pieces) == "a"
+    pieces.close()
+    assert closed == [True]
