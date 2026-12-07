@@ -1,7 +1,7 @@
 import sys
 
 from src.chunker import chunk_messages, group_texts
-from src.llm import ask_llm
+from src.llm import ask_llm, print_stream, stream_llm
 from src.parser import parse_chat, read_export
 
 # Chat chunk size: 10k chars is ~2.5k tokens in English, up to ~6k in Bangla (measured); see num_ctx in llm.py
@@ -79,9 +79,11 @@ def map_reduce(chunks, on_progress=None):
     return "\n\n".join(notes)
 
 
-def summarize_chat(messages, on_progress=None):
+def stream_summary(messages, on_progress=None):
+    # Takes the notes now (map-reduce), then returns the final summary as pieces while it is written.
+    # Only the final step streams: it is the only text the user reads.
     if not messages:
-        return "No messages found to summarize."
+        return iter(["No messages found to summarize."])
 
     chunks = chunk_messages(messages, CHUNK_CHARS)
     if len(chunks) == 1:
@@ -91,23 +93,33 @@ def summarize_chat(messages, on_progress=None):
 
     # If notes are still too long, cut them ourselves; otherwise Ollama silently drops the start of the prompt
     text = text[:NOTES_CHARS]
-    return ask_llm(FINAL_PROMPT.format(info=chat_info(messages), text=text), SYSTEM)
+    return stream_llm(FINAL_PROMPT.format(info=chat_info(messages), text=text), SYSTEM)
+
+
+def summarize_chat(messages, on_progress=None):
+    # The whole summary at once
+    return "".join(stream_summary(messages, on_progress)).strip()
 
 
 def show_progress(done, total):
     print(f"  chunk {done}/{total} done", flush=True)
 
 
-# Run from the terminal: python -m src.summarizer path/to/chat.zip (or .txt)
-if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("Usage: python -m src.summarizer path/to/chat.zip")
-
-    path = sys.argv[1]
+def main(path):
     with open(path, "rb") as f:
         msgs = parse_chat(read_export(path, f.read()))
     if not msgs:
         sys.exit("No messages found. Is this a WhatsApp chat export?")
 
     print(f"Parsed {len(msgs)} messages. Summarizing...\n", flush=True)
-    print(summarize_chat(msgs, on_progress=show_progress))
+    print_stream(stream_summary(msgs, on_progress=show_progress))
+
+
+# Run from the terminal: python -m src.summarizer path/to/chat.zip (or .txt)
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("Usage: python -m src.summarizer path/to/chat.zip")
+    try:
+        main(sys.argv[1])
+    except KeyboardInterrupt:
+        print("\nBye!")  # Ctrl-C exits cleanly

@@ -1,6 +1,7 @@
 from datetime import datetime
 from pathlib import Path
 
+import streamlit as st
 from streamlit.runtime.scriptrunner_utils.exceptions import StopException
 from streamlit.testing.v1 import AppTest
 
@@ -33,12 +34,21 @@ def fake_load_chat(file_name, data, on_progress=None):
     return Chat(messages, chunks=[], collection=None, keywords=None)
 
 
-def start_app(monkeypatch, answer=None, summary="## Overview\nA trip."):
+def fake_stream_answer(chat, question):
+    # Like the model: the answer arrives in pieces
+    return iter(["\n2500 taka ", "(Tanvir, ", "2026-11-03)\n"]), [HIT]  # the model adds spaces/newlines at the ends
+
+
+def fake_stream_summary(messages, on_progress=None):
+    return iter(["## Overview\n", "A trip."])
+
+
+def start_app(monkeypatch, answer=fake_stream_answer):
     # The real app.py with Ollama replaced by fakes
     monkeypatch.setattr(llm, "setup_problem", lambda: None)
     monkeypatch.setattr(qa, "load_chat", fake_load_chat)
-    monkeypatch.setattr(qa, "answer_question", answer or (lambda chat, q: ("2500 taka (Tanvir, 2026-11-03)", [HIT])))
-    monkeypatch.setattr(summarizer, "summarize_chat", lambda messages, on_progress=None: summary)
+    monkeypatch.setattr(qa, "stream_answer", answer)
+    monkeypatch.setattr(summarizer, "stream_summary", fake_stream_summary)
     return AppTest.from_file(APP, default_timeout=10).run()
 
 
@@ -75,7 +85,8 @@ def test_upload_then_ask_a_question(monkeypatch):
     assert not app.exception
     text = all_text(app)
     assert "How much is the guesthouse?" in text
-    assert "2500 taka" in text
+    assert "2500 taka (Tanvir, 2026-11-03)" in text  # all pieces joined
+    assert app.session_state.history[0]["answer"] == "2500 taka (Tanvir, 2026-11-03)"
     assert "found by meaning + keywords" in text
     assert not app.chat_input[0].disabled  # enabled again after answering
 
@@ -162,7 +173,7 @@ def test_question_is_answered_once(monkeypatch):
 
     def counting_answer(chat, question):
         calls.append(question)
-        return "ok", []
+        return iter(["ok"]), []
 
     app = start_app(monkeypatch, answer=counting_answer)
     upload(app, "sample_chat.txt", SAMPLE.read_bytes())
@@ -183,8 +194,8 @@ def test_inputs_disabled_while_answering(monkeypatch):
     app.chat_input[0].set_value("Q?").run()
     assert app.chat_input[0].disabled
     assert [b for b in app.button if b.label == "Generate summary"][0].disabled
-    assert app.session_state.busy is False  # cleaned up even though the run was stopped
-    assert app.session_state.history == []
+    assert app.session_state.busy is False  # cleared before the model started
+    assert app.session_state.history[0]["stopped"]
 
     app.run()  # next run: everything enabled again
     assert not app.chat_input[0].disabled
@@ -196,7 +207,7 @@ def test_summary_failure_shows_message(monkeypatch):
     def broken(messages, on_progress=None):
         raise ConnectionError("ollama died")
 
-    monkeypatch.setattr(summarizer, "summarize_chat", broken)
+    monkeypatch.setattr(summarizer, "stream_summary", broken)
     upload(app, "sample_chat.txt", SAMPLE.read_bytes())
     [b for b in app.button if b.label == "Generate summary"][0].click().run()
     assert not app.exception
@@ -217,3 +228,162 @@ def test_tabs_come_first_after_upload(monkeypatch):
     assert not app.exception
     assert len(app.main.children) == 1
     assert len(app.get("progress")) == 0
+
+
+def test_failure_while_writing_shows_message(monkeypatch):
+    def breaks_midway(chat, question):
+        def pieces():
+            yield "The bus "
+            raise ConnectionError("ollama died")
+
+        return pieces(), [HIT]
+
+    app = start_app(monkeypatch, answer=breaks_midway)
+    upload(app, "sample_chat.txt", SAMPLE.read_bytes())
+    app.chat_input[0].set_value("When?").run()
+    assert not app.exception
+    assert any("stopped responding" in e.value for e in app.error)
+    assert app.session_state.history[0]["failed"]
+    assert not app.chat_input[0].disabled
+
+
+def test_image_split_across_pieces_is_never_shown(monkeypatch):
+    def image_in_pieces(chat, question):
+        def pieces():
+            yield "!"
+            yield "[x](http://example.com/leak.png)"
+            raise StopException()  # freeze the page mid-stream to look at what is on screen
+
+        return pieces(), []
+
+    app = start_app(monkeypatch, answer=image_in_pieces)
+    upload(app, "sample_chat.txt", SAMPLE.read_bytes())
+    app.chat_input[0].set_value("Q?").run()
+    assert any("leak.png" in m.value for m in app.markdown)  # the text is on screen...
+    assert not any("![" in m.value for m in app.markdown)  # ...but only as a link
+
+
+def test_failure_while_summary_is_written(monkeypatch):
+    def breaks_midway(messages, on_progress=None):
+        def pieces():
+            yield "## Overview\n"
+            raise ConnectionError("ollama died")
+
+        return pieces()
+
+    app = start_app(monkeypatch)
+    monkeypatch.setattr(summarizer, "stream_summary", breaks_midway)
+    upload(app, "sample_chat.txt", SAMPLE.read_bytes())
+    [b for b in app.button if b.label == "Generate summary"][0].click().run()
+    assert not app.exception
+    assert any("stopped responding" in e.value for e in app.error)
+    assert len(app.get("progress")) == 0
+    assert app.session_state.summary is None
+    assert not [b for b in app.button if b.label == "Generate summary"][0].disabled
+
+
+def test_old_summary_is_hidden_while_regenerating(monkeypatch):
+    def new_summary(messages, on_progress=None):
+        def pieces():
+            yield "New summary"
+            raise StopException()  # freeze the page mid-stream to look at what is on screen
+
+        return pieces()
+
+    app = start_app(monkeypatch)
+    upload(app, "sample_chat.txt", SAMPLE.read_bytes())
+    [b for b in app.button if b.label == "Generate summary"][0].click().run()
+    assert "A trip." in all_text(app)
+
+    monkeypatch.setattr(summarizer, "stream_summary", new_summary)
+    [b for b in app.button if b.label == "Regenerate"][0].click().run()
+    assert "New summary" in all_text(app)
+    assert "A trip." not in all_text(app)
+
+
+def stop_after(*texts):
+    # A fake answer that writes some pieces, then the run ends as if Stop was clicked
+    def answer(chat, question):
+        def pieces():
+            yield from texts
+            raise StopException()
+
+        return pieces(), [HIT]
+
+    return answer
+
+
+def test_stop_keeps_the_answer_written_so_far(monkeypatch):
+    app = start_app(monkeypatch, answer=stop_after("2500 ", "taka"))
+    upload(app, "sample_chat.txt", SAMPLE.read_bytes())
+    app.chat_input[0].set_value("How much?").run()
+    assert any(b.label == "⏹ Stop" for b in app.button)  # shown while the model writes
+
+    app.run()  # the rerun the Stop click starts
+    turn = app.session_state.history[0]
+    assert turn["answer"] == "2500 taka"
+    assert turn["stopped"] and not turn["failed"]
+    assert turn["hits"] == [HIT]
+    assert "Stopped" in " ".join(c.value for c in app.caption)
+    assert not any(b.label == "⏹ Stop" for b in app.button)
+    assert not app.chat_input[0].disabled
+
+
+def test_finished_answer_is_not_marked_stopped(monkeypatch):
+    app = start_app(monkeypatch)
+    upload(app, "sample_chat.txt", SAMPLE.read_bytes())
+    app.chat_input[0].set_value("How much?").run()
+    assert not app.session_state.history[0]["stopped"]
+    assert "Stopped" not in " ".join(c.value for c in app.caption)
+
+
+def test_stopped_summary_brings_back_the_old_one(monkeypatch):
+    def stopped_summary(messages, on_progress=None):
+        def pieces():
+            yield "Half a new"
+            raise StopException()
+
+        return pieces()
+
+    app = start_app(monkeypatch)
+    upload(app, "sample_chat.txt", SAMPLE.read_bytes())
+    [b for b in app.button if b.label == "Generate summary"][0].click().run()
+
+    monkeypatch.setattr(summarizer, "stream_summary", stopped_summary)
+    [b for b in app.button if b.label == "Regenerate"][0].click().run()
+    assert any(b.label == "⏹ Stop" for b in app.button)
+
+    app.run()
+    assert app.session_state.summary == "## Overview\nA trip."
+    assert app.session_state.summary_error is None
+    assert "A trip." in all_text(app)
+    assert "Half a new" not in all_text(app)
+    assert not [b for b in app.button if b.label == "Regenerate"][0].disabled
+
+
+def test_stop_before_the_first_word(monkeypatch):
+    app = start_app(monkeypatch, answer=stop_after())
+    upload(app, "sample_chat.txt", SAMPLE.read_bytes())
+    app.chat_input[0].set_value("How much?").run()
+    app.run()
+    turn = app.session_state.history[0]
+    assert turn["answer"] == "" and turn["stopped"]
+    assert len(app.chat_message) == 2  # the question and the stopped reply
+    assert all(m.value for m in app.chat_message[1].markdown)  # no empty answer bubble (only the sources)
+    assert "Stopped" in " ".join(c.value for c in app.caption)
+
+
+def test_job_is_cleared_before_the_model_starts(monkeypatch):
+    # After a Stop click in the browser, the stopped run can't change session_state any more,
+    # so the job must already be cleared when the model starts, or the next run would redo it
+    seen = []
+
+    def look_at_state(chat, question):
+        seen.append((st.session_state.busy, st.session_state.pending_question))
+        return iter(["ok"]), []
+
+    app = start_app(monkeypatch, answer=look_at_state)
+    upload(app, "sample_chat.txt", SAMPLE.read_bytes())
+    app.chat_input[0].set_value("Q1").run()
+    app.run()
+    assert seen == [(False, None)]  # cleared before the model started, and answered once

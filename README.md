@@ -11,6 +11,7 @@ Built for real chats: iPhone and Android exports, multi-line messages, shared fi
 - **Web app (Streamlit)**: upload a `.zip` or `.txt` export, then use the **Ask**, **Summary** and **Stats** tabs.
 - **Chat summary**: overview, key topics, a month-by-month timeline, decisions and who said what (map-reduce over long chats).
 - **Question answering (RAG)**: ask anything about the chat and get a short answer with citations like `(Tanvir, 2026-11-03)`.
+- **Streaming answers**: answers and summaries appear word by word while the model writes them, in the web app and the terminal. A **Stop** button ends a long answer early and keeps what was written.
 - **Hybrid search**: meaning (embeddings) + keywords (BM25), combined with Reciprocal Rank Fusion.
 - **Says "I couldn't find it"** instead of guessing; clearly off-topic questions skip the model entirely.
 - **Chat stats**: messages per person, per month and by hour of day, busiest day, active days.
@@ -47,7 +48,7 @@ WhatsApp export (.zip / .txt)
 | Vector DB | ChromaDB (on disk) | No server needed; index is reused between runs |
 | Keyword search | Hand-written BM25 | ~100 lines, no extra dependency |
 | UI | Streamlit | A full web app in plain Python |
-| Tests | pytest (116 tests, incl. Streamlit `AppTest`) | Ollama is faked in tests, so they run in about two seconds |
+| Tests | pytest (130 tests, incl. Streamlit `AppTest`) | Ollama is faked in tests, so they run in about two seconds |
 
 No LangChain on purpose: the RAG pipeline is plain Python, so every step is visible and explainable.
 
@@ -79,8 +80,8 @@ streamlit run app.py
 
 Open http://localhost:8501, upload the exported `.zip` (or `.txt`) in the sidebar, then:
 
-- **Ask**: type a question; the answer cites `(sender, date)` and *Sources* shows the exact messages used.
-- **Summary**: click *Generate summary* (long chats take a few minutes; inputs stay disabled until it finishes).
+- **Ask**: type a question; the answer is written live, cites `(sender, date)`, and *Sources* shows the exact messages used. Press *Stop* to end it early.
+- **Summary**: click *Generate summary* (long chats take a few minutes; *Stop* cancels it).
 - **Stats**: charts of who talks most, when, and how the chat evolved over months.
 
 The app checks on start that Ollama is running and both models are downloaded, and says what to do if not.
@@ -141,6 +142,8 @@ The sample chat is small (2 chunks), so it checks the pipeline works but can't s
 - **Citations and refusal.** The prompt asks for `(sender, date)` after each fact and "couldn't find it" when the excerpts don't answer the question.
 - **Map-reduce summary.** Long chats are summarized in parts, then merged, with a hard limit on merge rounds and prompt size so it can never loop or silently overflow the context.
 - **One model job at a time in the UI.** Streamlit reruns the whole script on every click, which would cancel a long answer or summary. The app draws every tab first with inputs disabled, then runs the model job, then reruns once with the result, so nothing is lost or answered twice.
+- **Stop button.** Streamlit ends the running script when a button is clicked. Every other input is disabled while the model works, so the one enabled Stop button ends the run on purpose; the model's stream is closed with it, so Ollama stops writing too. Streamlit can only end a run when the script draws something, so before the first word (or while the summary takes notes on one part) Stop waits for that step to finish. The answer is saved into the history while it is written, so what was written before Stop is kept. After a Stop click the stopped run can no longer change the app's saved state, so each job is taken off the to-do list *before* the model starts; cleaning up afterwards (the first version) never ran, and the next run answered the same question again.
+- **Streaming without new risks.** The model's text is shown as it grows, but the image check runs on the whole text after every piece, so an image link split across two pieces (`!` then `[...]`) is still caught. Only the final summary step streams; the note-taking steps before it aren't read by the user.
 - **Safe rendering.** Model output is Markdown, but images are turned into plain links (a browser would load an image URL right away, which could leak chat text), and chat messages are always shown as plain text.
 - **Index caching.** The ChromaDB collection name is a hash of the chat text plus the settings, so reloading the same chat takes ~0.1 s, and changing settings rebuilds automatically.
 

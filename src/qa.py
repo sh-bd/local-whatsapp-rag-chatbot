@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 from src.chunker import format_message, search_chunks
 from src.keyword_search import KeywordIndex
-from src.llm import EMBED_MODEL, ask_llm
+from src.llm import EMBED_MODEL, print_stream, stream_llm
 from src.parser import parse_chat, read_export
 from src.store import build_index, get_collection, make_chat_id, search
 
@@ -128,14 +128,21 @@ def find_relevant_chunks(chat, question):
     return hits
 
 
-def answer_question(chat, question):
+def stream_answer(chat, question):
+    # Returns (pieces of the answer, hits). The search runs now; the model starts writing
+    # only when the pieces are read, so the UI can show each piece as soon as it arrives.
     hits = find_relevant_chunks(chat, question)
     if not hits:
-        return NOT_FOUND, []  # nothing related, so don't ask the model at all
+        return iter([NOT_FOUND]), []  # nothing related, so don't ask the model at all
 
     prompt = PROMPT.format(excerpts=join_excerpts(hits, chat.messages), question=question)
-    answer = ask_llm(prompt, SYSTEM)
-    return answer, hits  # hits are returned so the UI can show the sources
+    return stream_llm(prompt, SYSTEM), hits  # hits are returned so the UI can show the sources
+
+
+def answer_question(chat, question):
+    # The whole answer at once (used by the evaluation script)
+    pieces, hits = stream_answer(chat, question)
+    return "".join(pieces).strip(), hits
 
 
 def show_progress(done, total):
@@ -160,8 +167,10 @@ def main(path):
         if not question:
             break
 
-        answer, hits = answer_question(chat, question)
-        print(f"\nBot: {answer}\n")
+        pieces, hits = stream_answer(chat, question)
+        print("\nBot: ", end="", flush=True)
+        print_stream(pieces)
+        print()
         for h in hits:
             period = f"{h['start']:%d %b %Y %H:%M} - {h['end']:%d %b %Y %H:%M}"
             print(f"  source: {period} (found by {h['found_by']})")

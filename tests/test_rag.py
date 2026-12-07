@@ -162,13 +162,15 @@ def test_answer_uses_retrieved_excerpts(monkeypatch):
 
     def fake_llm(prompt, system):
         prompts.append(prompt)
-        return "At 10:30pm (Rahim, 5 Nov 2026)"
+        yield "\nAt 10:30pm "  # the answer arrives in pieces, with whitespace at the ends
+        yield "(Rahim, 5 Nov 2026)\n"
 
     monkeypatch.setattr(qa, "find_relevant_chunks", lambda chat, question: hits)
-    monkeypatch.setattr(qa, "ask_llm", fake_llm)
+    monkeypatch.setattr(qa, "stream_llm", fake_llm)
 
     chat = qa.Chat(messages, chunks=[], collection=None, keywords=None)
     answer, sources = qa.answer_question(chat, "When is the bus?")
+    assert answer == "At 10:30pm (Rahim, 5 Nov 2026)"
     assert "[2026-11-05 21:12] Rahim: bus at 10:30pm" in prompts[0]
     assert "Question: When is the bus?" in prompts[0]
     assert sources == hits
@@ -177,7 +179,7 @@ def test_answer_uses_retrieved_excerpts(monkeypatch):
 def test_unrelated_question_skips_the_model(monkeypatch):
     prompts = []
     monkeypatch.setattr(qa, "find_relevant_chunks", lambda chat, question: [])
-    monkeypatch.setattr(qa, "ask_llm", lambda prompt, system: prompts.append(prompt))
+    monkeypatch.setattr(qa, "stream_llm", lambda prompt, system: prompts.append(prompt))
 
     chat = qa.Chat(make_messages(1), chunks=[], collection=None, keywords=None)
     answer, sources = qa.answer_question(chat, "What is the capital of France?")
@@ -287,3 +289,21 @@ def test_found_by_labels(monkeypatch):
 
 def test_equal_rank_totals_keep_chat_order():
     assert qa.combine_rankings([[3, 1], [1, 3]]) == [1, 3]
+
+
+def test_model_starts_only_when_the_answer_is_read(monkeypatch):
+    # stream_answer returns right after the search, so the UI can show pieces as they arrive
+    started = []
+
+    def fake_llm(prompt, system):
+        started.append(prompt)
+        yield "piece"
+
+    monkeypatch.setattr(qa, "find_relevant_chunks", lambda chat, question: [make_hit(0, 0)])
+    monkeypatch.setattr(qa, "stream_llm", fake_llm)
+
+    chat = qa.Chat(make_messages(1), chunks=[], collection=None, keywords=None)
+    pieces, hits = qa.stream_answer(chat, "Q?")
+    assert started == []
+    assert next(pieces) == "piece"
+    assert len(started) == 1
