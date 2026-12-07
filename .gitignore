@@ -1,0 +1,16 @@
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# vector database (rebuilt from the chat)
+chroma_db/
+
+# never commit real chats
+data/
+*.zip
+!sample_data/*.txt
+
+# mac
+.DS_Store

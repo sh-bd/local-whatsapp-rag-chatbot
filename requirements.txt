@@ -1,0 +1,4 @@
+ollama==0.6.5
+chromadb==1.5.9
+streamlit==1.68.0
+pytest==9.2.0
