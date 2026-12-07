@@ -1,5 +1,4 @@
 import hashlib
-from datetime import datetime
 from pathlib import Path
 
 import chromadb
@@ -44,47 +43,25 @@ def build_index(collection, chunks, on_progress=None):
 
         ids = []
         texts = []
-        metadatas = []
         for n, chunk in enumerate(batch):
-            ids.append(str(start + n))
+            ids.append(str(start + n))  # id = the chunk's position in the chunk list
             texts.append(chunk["text"])
-            # Chroma metadata must be simple values, so dates are stored as text
-            metadatas.append({
-                "start": chunk["start"].isoformat(),
-                "end": chunk["end"].isoformat(),
-                "first": chunk["first"],
-                "last": chunk["last"],
-            })
 
         vectors = embed(texts, "search_document")
-        collection.add(ids=ids, documents=texts, embeddings=vectors, metadatas=metadatas)
+        collection.add(ids=ids, documents=texts, embeddings=vectors)
         if on_progress:
             on_progress(start + len(batch), len(chunks))
 
 
-def hit_time(hit):
-    return hit["start"]
-
-
 def search(collection, question, k):
-    # Returns up to k chunks closest in meaning to the question, oldest first
+    # Returns up to k (chunk position, distance) pairs, closest in meaning first
+    # distance: 0 = same meaning, bigger = less related
     if k < 1 or collection.count() == 0:
         return []
 
     question_vector = embed([question], "search_query")
     result = collection.query(query_embeddings=question_vector, n_results=min(k, collection.count()))
 
-    hits = []
-    texts = result["documents"][0]
-    metadatas = result["metadatas"][0]
+    positions = [int(chunk_id) for chunk_id in result["ids"][0]]  # ids are the chunk positions
     distances = result["distances"][0]
-    for text, meta, distance in zip(texts, metadatas, distances):
-        hits.append({
-            "text": text,
-            "start": datetime.fromisoformat(meta["start"]),
-            "end": datetime.fromisoformat(meta["end"]),
-            "first": meta["first"],
-            "last": meta["last"],
-            "distance": distance,  # 0 = same meaning, bigger = less related
-        })
-    return sorted(hits, key=hit_time)
+    return list(zip(positions, distances))

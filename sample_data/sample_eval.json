@@ -1,0 +1,10 @@
+[
+  {"question": "How much is the guesthouse per night?", "evidence": "Guesthouse is 2500 per night", "answer": ["2500"]},
+  {"question": "Who bought the bus tickets?", "evidence": "Got the tickets", "answer": ["Tanvir"]},
+  {"question": "What time does the bus leave?", "evidence": "leaves at 10:30pm", "answer": ["10:30"]},
+  {"question": "How much advance did Rahim pay for the booking?", "evidence": "advance of 5000", "answer": ["5000"]},
+  {"question": "Who is bringing a speaker?", "evidence": "bring my JBL", "answer": ["Tanvir"]},
+  {"question": "What are the trip dates?", "evidence": "27th to 30th November", "answer": ["27"]},
+  {"question": "Why didn't they choose the Sea Pearl hotel?", "evidence": "Too expensive", "answer": ["expensive"]},
+  {"question": "What is the capital of France?", "evidence": null, "answer": []}
+]

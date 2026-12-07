@@ -53,9 +53,10 @@ def test_index_and_search(tmp_path, monkeypatch):
     collection = store.get_collection("chat_test", db_path=str(tmp_path))
     store.build_index(collection, chunks)
 
-    hits = store.search(collection, "when is the bus?", k=1)
-    assert hits[0]["text"] == "we take the bus at 10pm"
-    assert hits[0]["start"] == datetime(2026, 11, 5)
+    hits = store.search(collection, "when is the bus?", k=2)
+    position, distance = hits[0]
+    assert position == 0  # the bus chunk is first in the chunk list
+    assert distance < hits[1][1]  # and closer than the hotel chunk
 
 
 def test_same_chat_is_not_indexed_twice(tmp_path, monkeypatch):
@@ -109,13 +110,14 @@ def test_batches_and_progress(tmp_path, monkeypatch):
     assert sorted(collection.get()["ids"], key=int) == [str(i) for i in range(70)]
 
 
-def test_search_returns_oldest_first(tmp_path, monkeypatch):
+def test_search_returns_closest_first(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "embed", fake_embed)
     collection = store.get_collection("chat_test", db_path=str(tmp_path))
-    store.build_index(collection, make_chunks(5))
-    hits = store.search(collection, "anything", k=5)
-    starts = [h["start"] for h in hits]
-    assert starts == sorted(starts)
+    store.build_index(collection, make_chunks(5) + [{"text": "bus", "start": None, "end": None, "first": 5, "last": 5}])
+    hits = store.search(collection, "bus?", k=6)
+    assert hits[0][0] == 5  # the only bus chunk comes first
+    distances = [d for p, d in hits]
+    assert distances == sorted(distances)
 
 
 def test_search_on_empty_collection(tmp_path, monkeypatch):
@@ -162,10 +164,11 @@ def test_answer_uses_retrieved_excerpts(monkeypatch):
         prompts.append(prompt)
         return "At 10:30pm (Rahim, 5 Nov 2026)"
 
-    monkeypatch.setattr(qa, "search", lambda collection, question, k: hits)
+    monkeypatch.setattr(qa, "find_relevant_chunks", lambda chat, question: hits)
     monkeypatch.setattr(qa, "ask_llm", fake_llm)
 
-    answer, sources = qa.answer_question(None, messages, "When is the bus?")
+    chat = qa.Chat(messages, chunks=[], collection=None, keywords=None)
+    answer, sources = qa.answer_question(chat, "When is the bus?")
     assert "[2026-11-05 21:12] Rahim: bus at 10:30pm" in prompts[0]
     assert "Question: When is the bus?" in prompts[0]
     assert sources == hits
@@ -173,10 +176,11 @@ def test_answer_uses_retrieved_excerpts(monkeypatch):
 
 def test_unrelated_question_skips_the_model(monkeypatch):
     prompts = []
-    monkeypatch.setattr(qa, "search", lambda collection, question, k: [make_hit(0, 0, distance=0.9)])
+    monkeypatch.setattr(qa, "find_relevant_chunks", lambda chat, question: [])
     monkeypatch.setattr(qa, "ask_llm", lambda prompt, system: prompts.append(prompt))
 
-    answer, sources = qa.answer_question(None, make_messages(1), "What is the capital of France?")
+    chat = qa.Chat(make_messages(1), chunks=[], collection=None, keywords=None)
+    answer, sources = qa.answer_question(chat, "What is the capital of France?")
     assert answer == qa.NOT_FOUND
     assert sources == []
     assert prompts == []
@@ -217,3 +221,69 @@ def test_no_chunk_is_a_copy_of_the_previous_overlap():
     chunks = search_chunks(msgs, max_chars=400, overlap=3)
     for previous, current in zip(chunks, chunks[1:]):
         assert current["last"] > previous["last"]  # every chunk adds at least one new message
+
+
+# --- hybrid search ---
+
+def test_combine_rankings_prefers_chunks_found_by_both():
+    by_meaning = [1, 2, 3]
+    by_keywords = [3, 4]
+    assert qa.combine_rankings([by_meaning, by_keywords])[0] == 3
+
+
+def test_combine_rankings_with_one_empty_list():
+    assert qa.combine_rankings([[], [7, 2]]) == [7, 2]
+
+
+def make_chat(texts, monkeypatch, distances):
+    # A chat whose chunks are the given texts; semantic search returns the given distances
+    msgs = [Message(datetime(2026, 11, 1, 10, i), "Ali", t) for i, t in enumerate(texts)]
+    chunks = []
+    for i, m in enumerate(msgs):
+        chunks.append({"text": m.text, "start": m.time, "end": m.time, "first": i, "last": i})
+    keywords = qa.KeywordIndex([qa.keyword_text(msgs, c) for c in chunks])
+    monkeypatch.setattr(qa, "search", lambda collection, question, k: list(enumerate(distances)))
+    return qa.Chat(msgs, chunks, collection=None, keywords=keywords)
+
+
+def test_keyword_match_is_found_even_when_meaning_misses(monkeypatch):
+    # Like the real Banglish case: embeddings rank the right chunk last, keywords find it
+    texts = ["kal dekha hobe", "ki obostha", "tmr presentation 8 tarikh bikale", "accha thik ase"]
+    chat = make_chat(texts, monkeypatch, distances=[0.3, 0.3, 0.5, 0.3])
+    hits = qa.find_relevant_chunks(chat, "When is the presentation?")
+    found = [h for h in hits if "presentation" in h["text"]]
+    assert found and "keywords" in found[0]["found_by"]
+
+
+def test_far_chunks_without_keywords_are_dropped(monkeypatch):
+    chat = make_chat(["hello", "bye"], monkeypatch, distances=[0.9, 0.9])
+    assert qa.find_relevant_chunks(chat, "capital of France?") == []
+
+
+def test_hits_come_back_in_chat_order(monkeypatch):
+    chat = make_chat(["a1", "b2", "c3"], monkeypatch, distances=[0.4, 0.2, 0.3])
+    hits = qa.find_relevant_chunks(chat, "anything")
+    assert [h["first"] for h in hits] == sorted(h["first"] for h in hits)
+
+
+def test_keyword_text_has_no_timestamps():
+    msgs = [Message(datetime(2026, 11, 1, 10, 0), "Ali", "hi there")]
+    assert qa.keyword_text(msgs, {"first": 0, "last": 0}) == "Ali hi there"
+
+
+def test_only_top_k_chunks_are_kept(monkeypatch):
+    texts = [f"bus {i}" for i in range(12)]
+    chat = make_chat(texts, monkeypatch, distances=[0.3] * 12)
+    assert len(qa.find_relevant_chunks(chat, "bus")) == qa.TOP_K
+
+
+def test_found_by_labels(monkeypatch):
+    texts = ["overleaf premium", "kal dekha hobe", "ok", "hmm"]
+    chat = make_chat(texts, monkeypatch, distances=[0.3, 0.3, 0.9, 0.9])
+    labels = {h["text"]: h["found_by"] for h in qa.find_relevant_chunks(chat, "overleaf")}
+    assert labels["overleaf premium"] == "meaning + keywords"
+    assert labels["kal dekha hobe"] == "meaning"
+
+
+def test_equal_rank_totals_keep_chat_order():
+    assert qa.combine_rankings([[3, 1], [1, 3]]) == [1, 3]

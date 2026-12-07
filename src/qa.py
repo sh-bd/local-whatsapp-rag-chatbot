@@ -1,6 +1,8 @@
 import sys
+from dataclasses import dataclass
 
 from src.chunker import format_message, search_chunks
+from src.keyword_search import KeywordIndex
 from src.llm import EMBED_MODEL, ask_llm
 from src.parser import parse_chat, read_export
 from src.store import build_index, get_collection, make_chat_id, search
@@ -9,7 +11,9 @@ from src.store import build_index, get_collection, make_chat_id, search
 CHUNK_CHARS = 1500
 OVERLAP = 3  # messages repeated between neighbouring chunks
 TOP_K = 5  # chunks given to the model per question
-INDEX_VERSION = 3  # bump when what we store per chunk changes, so old indexes are rebuilt
+CANDIDATES = 20  # chunks each search method suggests before combining
+RRF_K = 60  # standard constant for Reciprocal Rank Fusion (see combine_rankings)
+INDEX_VERSION = 4  # bump when what we store per chunk changes, so old indexes are rebuilt
 
 # Chunks further away than this are clearly unrelated (cosine distance). Loose on purpose: on a real
 # Banglish chat, related questions scored 0.25-0.50 and unrelated ones 0.48-0.57, so the ranges overlap
@@ -33,8 +37,25 @@ PROMPT = """Chat excerpts (each message starts with [date time] sender:, "..." m
 Question: {question}"""
 
 
+@dataclass
+class Chat:
+    # Everything needed to answer questions about one loaded chat
+    messages: list
+    chunks: list
+    collection: object  # ChromaDB collection with the chunk vectors (search by meaning)
+    keywords: KeywordIndex  # BM25 index of the same chunks (search by words)
+
+
+def keyword_text(messages, chunk):
+    # Senders and message text only; timestamps would add noise words like "2026"
+    parts = []
+    for m in messages[chunk["first"] : chunk["last"] + 1]:
+        parts.append(f"{m.sender} {m.text}")
+    return " ".join(parts)
+
+
 def load_chat(file_name, data, on_progress=None):
-    # Parse the export, split it into chunks and index them; returns the searchable collection
+    # Parse the export, split it into chunks and index them
     text = read_export(file_name, data)
     messages = parse_chat(text)
     if not messages:
@@ -44,7 +65,9 @@ def load_chat(file_name, data, on_progress=None):
     collection = get_collection(make_chat_id(text, settings))
     chunks = search_chunks(messages, CHUNK_CHARS, OVERLAP)
     build_index(collection, chunks, on_progress)
-    return collection, messages
+
+    keywords = KeywordIndex([keyword_text(messages, c) for c in chunks])
+    return Chat(messages, chunks, collection, keywords)
 
 
 def join_excerpts(hits, messages):
@@ -64,13 +87,53 @@ def join_excerpts(hits, messages):
     return "\n".join(lines)
 
 
-def answer_question(collection, messages, question):
-    hits = search(collection, question, TOP_K)
-    hits = [h for h in hits if h["distance"] <= MAX_DISTANCE]
+def combine_rankings(rankings):
+    # Reciprocal Rank Fusion: each list gives a chunk 1 / (RRF_K + its rank) points.
+    # Only ranks are used, so the two methods' scores (distance vs BM25) never need to be compared.
+    # A chunk found by both methods usually beats the #1 of just one method: agreement wins.
+    points = {}
+    for ranking in rankings:
+        for rank, position in enumerate(ranking, start=1):
+            points[position] = points.get(position, 0) + 1 / (RRF_K + rank)
+
+    scored = []
+    for position, total in points.items():
+        scored.append((-total, position))  # negative, so sorting puts the highest total first
+    scored.sort()  # equal totals: the earlier chunk comes first
+    return [position for total, position in scored]
+
+
+def find_relevant_chunks(chat, question):
+    # Hybrid search: meaning (embeddings) + keywords (BM25)
+    by_meaning = []
+    for position, distance in search(chat.collection, question, CANDIDATES):
+        if distance <= MAX_DISTANCE:
+            by_meaning.append(position)
+    # Keyword hits skip the distance check on purpose: an exact rare word is strong evidence
+    # even when the embedding misunderstands Banglish
+    by_keywords = chat.keywords.search(question, CANDIDATES)
+
+    best = combine_rankings([by_meaning, by_keywords])[:TOP_K]
+
+    hits = []
+    for position in sorted(best):  # chat order
+        hit = dict(chat.chunks[position])
+        found_by = []
+        if position in by_meaning:
+            found_by.append("meaning")
+        if position in by_keywords:
+            found_by.append("keywords")
+        hit["found_by"] = " + ".join(found_by)  # shown with the sources
+        hits.append(hit)
+    return hits
+
+
+def answer_question(chat, question):
+    hits = find_relevant_chunks(chat, question)
     if not hits:
         return NOT_FOUND, []  # nothing related, so don't ask the model at all
 
-    prompt = PROMPT.format(excerpts=join_excerpts(hits, messages), question=question)
+    prompt = PROMPT.format(excerpts=join_excerpts(hits, chat.messages), question=question)
     answer = ask_llm(prompt, SYSTEM)
     return answer, hits  # hits are returned so the UI can show the sources
 
@@ -89,19 +152,19 @@ def ask_user():
 
 def main(path):
     with open(path, "rb") as f:
-        collection, messages = load_chat(path, f.read(), show_progress)
-    print(f"Ready: {len(messages)} messages. Ask a question (empty line to quit).\n")
+        chat = load_chat(path, f.read(), show_progress)
+    print(f"Ready: {len(chat.messages)} messages. Ask a question (empty line to quit).\n")
 
     while True:
         question = ask_user()
         if not question:
             break
 
-        answer, hits = answer_question(collection, messages, question)
+        answer, hits = answer_question(chat, question)
         print(f"\nBot: {answer}\n")
         for h in hits:
             period = f"{h['start']:%d %b %Y %H:%M} - {h['end']:%d %b %Y %H:%M}"
-            print(f"  source: {period} (distance {h['distance']:.2f})")
+            print(f"  source: {period} (found by {h['found_by']})")
         print()
 
 
