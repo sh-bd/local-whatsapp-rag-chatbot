@@ -7,9 +7,11 @@ __pycache__/
 # vector database (rebuilt from the chat)
 chroma_db/
 
-# never commit real chats
+# never commit real chats: ignore every .txt/.zip except the fake sample and requirements
 data/
 *.zip
+*.txt
+!requirements.txt
 !sample_data/*.txt
 
 # mac
