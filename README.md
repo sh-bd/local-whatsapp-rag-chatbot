@@ -1,10 +1,14 @@
 # Local WhatsApp RAG Chatbot
 
+[![tests](https://github.com/sh-bd/local-whatsapp-rag-chatbot/actions/workflows/tests.yml/badge.svg)](https://github.com/sh-bd/local-whatsapp-rag-chatbot/actions/workflows/tests.yml)
+
 Summarize and ask questions about your exported WhatsApp chats, **100% offline**.
 Everything runs on your own machine with local models, so private conversations never leave it.
 
 Built for real chats: iPhone and Android exports, multi-line messages, shared files, and
 **code-mixed English / Bangla / Banglish** (Bangla written in English letters).
+
+![Demo: uploading the included fake chat, asking a question and viewing the stats](docs/demo.gif)
 
 ## Features
 
@@ -15,7 +19,7 @@ Built for real chats: iPhone and Android exports, multi-line messages, shared fi
 - **Hybrid search**: meaning (embeddings) + keywords (BM25), combined with Reciprocal Rank Fusion.
 - **Says "I couldn't find it"** instead of guessing; clearly off-topic questions skip the model entirely.
 - **Chat stats**: messages per person, per month and by hour of day, busiest day, active days.
-- **Private by default**: the app only listens on `localhost`, Streamlit usage statistics are off, and it refuses an `OLLAMA_HOST` that points to another machine.
+- **Private by default**: the app only listens on `localhost`, Streamlit usage statistics are off, and both the app and the command-line tools refuse an `OLLAMA_HOST` that points to another machine or a model that runs in Ollama's cloud.
 - **Evaluation script**: scores search and answers against a question set, so every change is measured.
 - **Robust parser**: `.zip` or `.txt` exports, DD/MM and MM/DD dates, 12h/24h times, hidden Unicode marks, system messages, media placeholders, deleted messages.
 
@@ -48,7 +52,7 @@ WhatsApp export (.zip / .txt)
 | Vector DB | ChromaDB (on disk) | No server needed; index is reused between runs |
 | Keyword search | Hand-written BM25 | ~100 lines, no extra dependency |
 | UI | Streamlit | A full web app in plain Python |
-| Tests | pytest (130 tests, incl. Streamlit `AppTest`) | Ollama is faked in tests, so they run in about two seconds |
+| Tests | pytest (136 tests, incl. Streamlit `AppTest`), run by GitHub Actions on every push | Ollama is faked in tests, so they run in about two seconds |
 
 No LangChain on purpose: the RAG pipeline is plain Python, so every step is visible and explainable.
 
@@ -84,7 +88,7 @@ Open http://localhost:8501, upload the exported `.zip` (or `.txt`) in the sideba
 - **Summary**: click *Generate summary* (long chats take a few minutes; *Stop* cancels it).
 - **Stats**: charts of who talks most, when, and how the chat evolved over months.
 
-The app checks on start that Ollama is running and both models are downloaded, and says what to do if not.
+The app and the command-line tools first check that Ollama is running on this computer and that both models are downloaded and local, and say what to do if not.
 
 ### Command line
 
@@ -140,6 +144,7 @@ The sample chat is small (2 chunks), so it checks the pipeline works but can't s
 - **Reciprocal Rank Fusion.** Combines the two result lists using ranks only, so cosine distances and BM25 scores never need to be put on the same scale.
 - **Overlapping chunks** (~1500 chars, 3 messages of overlap) keep a question and its reply together. Each chunk remembers which messages it holds, so the prompt contains every message once, in chat order.
 - **Citations and refusal.** The prompt asks for `(sender, date)` after each fact and "couldn't find it" when the excerpts don't answer the question.
+- **Local-only check.** Ollama's cloud models are used through the local server, so checking the host isn't enough. They are recognised by name (`:cloud`, `-cloud`) and by size: a cloud model is only a pointer of a few hundred bytes, which also catches one that was renamed. Proxy settings such as `HTTP_PROXY` are ignored too, since they could route even `localhost` requests through another machine. For extra protection, turn cloud features off in Ollama itself with `OLLAMA_NO_CLOUD=1`.
 - **Map-reduce summary.** Long chats are summarized in parts, then merged, with a hard limit on merge rounds and prompt size so it can never loop or silently overflow the context.
 - **One model job at a time in the UI.** Streamlit reruns the whole script on every click, which would cancel a long answer or summary. The app draws every tab first with inputs disabled, then runs the model job, then reruns once with the result, so nothing is lost or answered twice.
 - **Stop button.** Streamlit ends the running script when a button is clicked. Every other input is disabled while the model works, so the one enabled Stop button ends the run on purpose; the model's stream is closed with it, so Ollama stops writing too. Streamlit can only end a run when the script draws something, so before the first word (or while the summary takes notes on one part) Stop waits for that step to finish. The answer is saved into the history while it is written, so what was written before Stop is kept. After a Stop click the stopped run can no longer change the app's saved state, so each job is taken off the to-do list *before* the model starts; cleaning up afterwards (the first version) never ran, and the next run answered the same question again.
@@ -162,6 +167,8 @@ src/
   summarizer.py       map-reduce summary (CLI)
   evaluate.py         search / answer evaluation (CLI)
   stats.py            message counts for the Stats tab
-tests/                pytest suite (run: pytest -q)
+tests/                pytest suite (run: python -m pytest -q)
+.github/workflows/    runs the tests on every push
+docs/                 demo GIF
 sample_data/          fake demo chat + its evaluation questions
 ```

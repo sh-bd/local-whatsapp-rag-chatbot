@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 from src.chunker import format_message, search_chunks
 from src.keyword_search import KeywordIndex
-from src.llm import EMBED_MODEL, print_stream, stream_llm
+from src.llm import EMBED_MODEL, exit_if_not_ready, print_stream, stream_llm
 from src.parser import parse_chat, read_export
 from src.store import build_index, get_collection, make_chat_id, search
 
@@ -158,6 +158,7 @@ def ask_user():
 
 
 def main(path):
+    exit_if_not_ready()
     with open(path, "rb") as f:
         chat = load_chat(path, f.read(), show_progress)
     print(f"Ready: {len(chat.messages)} messages. Ask a question (empty line to quit).\n")

@@ -1,7 +1,8 @@
 import os
+import sys
 from urllib.parse import urlparse
 
-import ollama
+from ollama import Client
 
 # qwen3:8b handles Bangla/Banglish better than llama3.1:8b (tested on a real chat)
 # Override with an environment variable, e.g. CHAT_MODEL=llama3.1:8b
@@ -16,6 +17,10 @@ EMBED_MODEL = "nomic-embed-text"
 OPTIONS = {"num_ctx": 12288, "temperature": 0.2}
 
 
+# trust_env=False ignores HTTP_PROXY, which could send even "localhost" requests through another machine
+client = Client(trust_env=False)
+
+
 def build_messages(prompt, system=None):
     messages = []
     if system:
@@ -26,13 +31,13 @@ def build_messages(prompt, system=None):
 
 def ask_llm(prompt, system=None):
     # Waits for the whole answer. think=False turns off the slow "reasoning" mode of models like qwen3
-    response = ollama.chat(model=CHAT_MODEL, messages=build_messages(prompt, system), options=OPTIONS, think=False)
+    response = client.chat(model=CHAT_MODEL, messages=build_messages(prompt, system), options=OPTIONS, think=False)
     return response.message.content.strip()
 
 
 def stream_llm(prompt, system=None):
     # Yields the answer piece by piece (a few characters each) while the model is still writing it
-    stream = ollama.chat(
+    stream = client.chat(
         model=CHAT_MODEL, messages=build_messages(prompt, system), options=OPTIONS, think=False, stream=True
     )
     for part in stream:
@@ -53,6 +58,17 @@ def is_local_host(host):
     return name is None or name in LOCAL_HOSTS
 
 
+# A cloud model is only a pointer of a few hundred bytes; real models are hundreds of MB
+MIN_MODEL_BYTES = 1_000_000
+
+
+def is_cloud_model(name, size):
+    # The size also catches a cloud model that was copied to another name
+    if name.strip().lower().endswith((":cloud", "-cloud")):
+        return True
+    return size is not None and size < MIN_MODEL_BYTES
+
+
 def setup_problem():
     # Returns a message if something would stop the app from working locally, else None
     host = os.getenv("OLLAMA_HOST", "")
@@ -60,14 +76,24 @@ def setup_problem():
         return f"OLLAMA_HOST is set to `{host}`, another machine. Unset it so your chat stays on this computer."
 
     try:
-        installed = [m.model for m in ollama.list().models]
+        sizes = {m.model: m.size for m in client.list().models}
     except Exception as error:  # connection errors differ by OS, so catch them all
-        return f"Can't reach Ollama ({error}). Start the Ollama app (or run `ollama serve`) and reload."
+        return f"Can't reach Ollama ({error}). Start the Ollama app (or run `ollama serve`) and try again."
 
     for model in [CHAT_MODEL, EMBED_MODEL]:
-        if model not in installed and f"{model}:latest" not in installed:
-            return f"Model `{model}` is missing. Download it with `ollama pull {model}` and reload."
+        size = sizes.get(model, sizes.get(f"{model}:latest"))  # None = not downloaded
+        if is_cloud_model(model, size):
+            return f"Model `{model}` runs in Ollama's cloud. Choose a local model so your chat stays on this computer."
+        if size is None:
+            return f"Model `{model}` is missing. Download it with `ollama pull {model}` and try again."
     return None
+
+
+def exit_if_not_ready():
+    # Command-line tools call this first, before any chat text is sent to a model
+    problem = setup_problem()
+    if problem:
+        sys.exit(problem)
 
 
 def print_stream(pieces):
@@ -82,4 +108,4 @@ def embed(texts, prefix):
     # It reads at most 2048 tokens and Ollama silently ignores the rest. Our ~1500-char chunks fit,
     # but a single very long message (5000+ chars) is kept whole, so its end isn't searchable.
     inputs = [f"{prefix}: {t}" for t in texts]
-    return ollama.embed(model=EMBED_MODEL, input=inputs).embeddings
+    return client.embed(model=EMBED_MODEL, input=inputs).embeddings

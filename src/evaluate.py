@@ -2,6 +2,7 @@ import json
 import sys
 import time
 
+from src.llm import exit_if_not_ready
 from src.qa import answer_question, find_relevant_chunks, join_excerpts, load_chat
 
 # Phrases that mean the bot said it couldn't find the answer
@@ -50,6 +51,7 @@ def label(passed):
 
 
 def main(chat_path, questions_path, with_answers):
+    exit_if_not_ready()
     with open(chat_path, "rb") as f:
         chat = load_chat(chat_path, f.read())
     cases = load_cases(questions_path)
