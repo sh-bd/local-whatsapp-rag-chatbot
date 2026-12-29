@@ -1,7 +1,7 @@
 import sys
 
 from src.chunker import chunk_messages, group_texts
-from src.llm import ask_llm, print_stream, stream_llm
+from src.llm import ask_llm, exit_if_not_ready, print_stream, stream_llm
 from src.parser import parse_chat, read_export
 
 # Chat chunk size: 10k chars is ~2.5k tokens in English, up to ~6k in Bangla (measured); see num_ctx in llm.py
@@ -106,6 +106,7 @@ def show_progress(done, total):
 
 
 def main(path):
+    exit_if_not_ready()
     with open(path, "rb") as f:
         msgs = parse_chat(read_export(path, f.read()))
     if not msgs:
