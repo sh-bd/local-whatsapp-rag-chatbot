@@ -1,0 +1,20 @@
+[
+  {"type": "exact", "question": "What was the total for the jerseys when they were ready?", "evidence": "total 3150 hoise, je jar ta diye dio", "answer": ["3150"]},
+  {"type": "exact", "question": "What is the name of the lead in Jisan's new team?", "evidence": "din bhalo gese. team e 6 jon, lead er naam Shaila apu, khub helpful", "answer": ["Shaila"]},
+  {"type": "exact", "question": "How much advance did Arif send for the cottage?", "evidence": "ami advance 3000 pathacchi", "answer": ["3000"]},
+  {"type": "synonym", "question": "After what time does Sabbir's new landlord lock the entrance?", "evidence": "bariwala bhalo manush mone hoilo. but raat 11 tar por gate bondho", "answer": ["11|eleven"]},
+  {"type": "synonym", "question": "What is the monthly internet bill at Sabbir's place?", "evidence": "40 mbps 800 taka mashe", "answer": ["800"]},
+  {"type": "synonym", "question": "Which item did we leave off our food list because deep-frying it is too much hassle?", "evidence": "মালপোয়া তেলে ভাজা, ঝামেলা বেশি। বাদ", "answer": ["malpoa|malpua|malpowa|malpoya|malpuya|maalpoa"]},
+  {"type": "banglish", "question": "melay prothom din koto takar bikri hoisilo?", "evidence": "Day 1 total: 21350 taka", "answer": ["21350"]},
+  {"type": "banglish", "question": "farhanar sunglass ta pore kothay paoa gesilo?", "evidence": "driver bolse jeep er seat er niche paise. kalke dibe", "answer": ["seat|seats"]},
+  {"type": "banglish", "question": "arif er chacha ke rokto dite farhanar office er ke raji hoisilo?", "evidence": "Rumana apu raji", "answer": ["Rumana"]},
+  {"type": "bangla", "question": "মিতু বাসে সামনের সিট চেয়েছিল কেন?", "evidence": "আমার কিন্তু বাসে বমি হয়, সামনের সিট দিও", "answer": ["vomit|vomits|vomiting|sick|sickness|carsick|nausea|nauseous|throws up|throw up"]},
+  {"type": "bangla", "question": "স্টলের জন্য অর্ডার করা অ্যাপ্রনগুলোর রং কী?", "evidence": "5 aprons ordered, brown color. 1500 for all", "answer": ["brown"]},
+  {"type": "bangla", "question": "আরিফের চাচার জন্য রক্ত দিতে কোন হাসপাতালে যেতে হয়েছিল?", "evidence": "Square hospital, blood bank. onek onek thanks", "answer": ["Square"]},
+  {"type": "date", "question": "What did Mitu learn to make on 7 November?", "evidence": "আজকে আম্মুর কাছে পাটিসাপটা শিখলাম", "answer": ["patishapta|patisapta|patishapta pitha|patisaptah|pati shapta|pati sapta"]},
+  {"type": "date", "question": "On 2 October, how did we decide to come back from Sreemangal?", "evidence": "return er train er ticket nai. bus e ashte hobe, 10 tarikh bikal 4 tar bus", "answer": ["bus"]},
+  {"type": "date", "question": "What family news did Arif share on 25 November?", "evidence": "apur biye thik hoise!! 18 December", "answer": ["sister|apu|apa", "wedding|marriage|married|marry|marrying"]},
+  {"type": "not_in_chat", "question": "Which restaurant did we go to for Jisan's kacchi treat?", "evidence": null, "answer": []},
+  {"type": "not_in_chat", "question": "Sabbir er notun basa koto tolay?", "evidence": null, "answer": []},
+  {"type": "not_in_chat", "question": "ফারহানার বিড়াল মিষ্টির বয়স কত?", "evidence": null, "answer": []}
+]

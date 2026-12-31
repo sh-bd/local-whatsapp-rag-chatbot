@@ -48,7 +48,7 @@ def stem(word):
 
 
 def tokenize(text):
-    # "Shamim's papers were accepted!" -> ["shamim", "paper", "accept"]
+    # "Salma's papers were accepted!" -> ["salma", "paper", "accept"]
     # Typed Bangla often has invisible joiner characters inside words; remove them so words stay whole
     text = text.replace("\N{ZERO WIDTH NON-JOINER}", "").replace("\N{ZERO WIDTH JOINER}", "")
     words = WORD.findall(text.lower())

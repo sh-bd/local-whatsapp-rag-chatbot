@@ -15,14 +15,14 @@ def test_month_range_fills_gaps_and_crosses_years():
 
 def test_chat_stats():
     msgs = [
-        msg(2025, 11, 27, 18, "Shamim"),
-        msg(2025, 11, 27, 21, "Nasim"),
-        msg(2025, 11, 27, 21, "Nasim"),
-        msg(2026, 1, 5, 9, "Nasim"),
+        msg(2025, 11, 27, 18, "Salma"),
+        msg(2025, 11, 27, 21, "Karim"),
+        msg(2025, 11, 27, 21, "Karim"),
+        msg(2026, 1, 5, 9, "Karim"),
     ]
     stats = chat_stats(msgs)
     assert stats["total"] == 4
-    assert stats["per_person"] == [("Nasim", 3), ("Shamim", 1)]  # most active first
+    assert stats["per_person"] == [("Karim", 3), ("Salma", 1)]  # most active first
     assert stats["per_month"] == [("2025-11", 3), ("2025-12", 0), ("2026-01", 1)]  # empty month kept
     assert stats["active_days"] == 2
     assert stats["busiest_count"] == 3

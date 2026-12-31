@@ -115,28 +115,28 @@ def test_android_system_line_with_colon_is_skipped():
 def test_iphone_whatsapp_notes_are_skipped():
     # iPhone marks text WhatsApp wrote itself with a hidden LRM
     text = (
-        f"{LRM}[30/8/26, 13:19:07] Shamim: {LRM}audio omitted\n"
-        f"[31/8/26, 02:52:33] Nasim: {LRM}This message was deleted.\n"
-        f"[14/8/26, 17:50:08] Shamim: {LRM}Nasim created the username @nasim.\n"
+        f"{LRM}[30/8/26, 13:19:07] Salma: {LRM}audio omitted\n"
+        f"[31/8/26, 02:52:33] Karim: {LRM}This message was deleted.\n"
+        f"[14/8/26, 17:50:08] Salma: {LRM}Karim created the username @karim.\n"
         f"[14/8/26, 17:51:00] Gang: {LRM}Messages and calls are end-to-end encrypted.\n"
-        f"[14/8/26, 17:52:00] Shamim: {LRM}GIF omitted\n"
-        f"[14/8/26, 17:53:00] Shamim: {LRM}Contact card omitted\n"
-        f"[14/8/26, 17:54:00] Shamim: {LRM}<attached: 00000012-PHOTO-2026.jpg>\n"
-        f"[14/8/26, 17:55:00] Shamim: real message"
+        f"[14/8/26, 17:52:00] Salma: {LRM}GIF omitted\n"
+        f"[14/8/26, 17:53:00] Salma: {LRM}Contact card omitted\n"
+        f"[14/8/26, 17:54:00] Salma: {LRM}<attached: 00000012-PHOTO-2026.jpg>\n"
+        f"[14/8/26, 17:55:00] Salma: real message"
     )
     msgs = parse_chat(text)
     assert [m.text for m in msgs] == ["real message"]
-    assert {m.sender for m in msgs} == {"Shamim"}
+    assert {m.sender for m in msgs} == {"Salma"}
 
 
 def test_media_caption_is_kept():
-    msgs = parse_chat(f"{LRM}[30/8/26, 13:31:42] Nasim: check this table {LRM}image omitted")
+    msgs = parse_chat(f"{LRM}[30/8/26, 13:31:42] Karim: check this table {LRM}image omitted")
     assert msgs[0].text == "check this table"
 
 
 def test_typed_text_ending_like_a_tag_is_not_cut():
     # No hidden LRM before "image omitted", so a person typed it
-    msgs = parse_chat("[30/8/26, 13:31:42] Nasim: why is it showing image omitted")
+    msgs = parse_chat("[30/8/26, 13:31:42] Karim: why is it showing image omitted")
     assert msgs[0].text == "why is it showing image omitted"
 
 
@@ -149,9 +149,9 @@ def test_edited_tag_is_removed():
 
 def test_shared_document_keeps_file_name():
     text = (
-        f"[4/9/26, 11:59:15] Shamim: {LRM}Notes.docx {LRM}document omitted\n"
-        f"[4/9/26, 11:59:16] Shamim: {LRM}Paper.pdf \N{BULLET} {LRM}20 pages {LRM}document omitted\n"
-        "04/09/2026, 12:00 - Shamim: Report.pdf (file attached)"
+        f"[4/9/26, 11:59:15] Salma: {LRM}Notes.docx {LRM}document omitted\n"
+        f"[4/9/26, 11:59:16] Salma: {LRM}Paper.pdf \N{BULLET} {LRM}20 pages {LRM}document omitted\n"
+        "04/09/2026, 12:00 - Salma: Report.pdf (file attached)"
     )
     msgs = parse_chat(text)
     assert [m.text for m in msgs] == [
@@ -162,7 +162,7 @@ def test_shared_document_keeps_file_name():
 
 
 def test_caption_above_document_is_kept_separately():
-    text = f"[4/9/26, 11:59:15] Shamim: see this\n{LRM}File.pdf \N{BULLET} {LRM}20 pages {LRM}document omitted"
+    text = f"[4/9/26, 11:59:15] Salma: see this\n{LRM}File.pdf \N{BULLET} {LRM}20 pages {LRM}document omitted"
     msgs = parse_chat(text)
     assert msgs[0].text == "see this\n[shared file: File.pdf]"
 
