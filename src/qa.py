@@ -103,8 +103,8 @@ def combine_rankings(rankings):
     return [position for total, position in scored]
 
 
-def find_relevant_chunks(chat, question):
-    # Hybrid search: meaning (embeddings) + keywords (BM25)
+def search_both_ways(chat, question):
+    # Chunk positions found by meaning (embeddings) and by keywords (BM25), each best first
     by_meaning = []
     for position, distance in search(chat.collection, question, CANDIDATES):
         if distance <= MAX_DISTANCE:
@@ -112,7 +112,12 @@ def find_relevant_chunks(chat, question):
     # Keyword hits skip the distance check on purpose: an exact rare word is strong evidence
     # even when the embedding misunderstands Banglish
     by_keywords = chat.keywords.search(question, CANDIDATES)
+    return by_meaning, by_keywords
 
+
+def find_relevant_chunks(chat, question):
+    # Hybrid search: both methods, combined
+    by_meaning, by_keywords = search_both_ways(chat, question)
     best = combine_rankings([by_meaning, by_keywords])[:TOP_K]
 
     hits = []

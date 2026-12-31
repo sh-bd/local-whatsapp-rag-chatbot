@@ -2,7 +2,7 @@ from src.keyword_search import KeywordIndex, stem, tokenize
 
 
 def test_tokenize_lowercases_and_drops_stopwords():
-    assert tokenize("When is Shamim's PRESENTATION?") == ["shamim", "presentation"]
+    assert tokenize("When is Salma's PRESENTATION?") == ["salma", "presentation"]
 
 
 def test_stem_matches_word_forms():
@@ -16,8 +16,8 @@ def test_tokenize_keeps_bangla_and_numbers():
 
 
 def test_rare_word_scores_higher_than_common_word():
-    index = KeywordIndex(["nasim overleaf", "nasim hi", "nasim bye", "nasim ok"])
-    assert index.rarity("overleaf") > index.rarity("nasim")
+    index = KeywordIndex(["karim overleaf", "karim hi", "karim bye", "karim ok"])
+    assert index.rarity("overleaf") > index.rarity("karim")
 
 
 def test_search_finds_matching_chunk_first():
@@ -26,9 +26,9 @@ def test_search_finds_matching_chunk_first():
 
 
 def test_words_in_most_chunks_are_ignored():
-    # "nasim" is in every chunk, so it alone must not match anything (chat big enough to tell)
-    index = KeywordIndex([f"nasim message {i}" for i in range(12)])
-    assert index.search("nasim", k=3) == []
+    # "karim" is in every chunk, so it alone must not match anything (chat big enough to tell)
+    index = KeywordIndex([f"karim message {i}" for i in range(12)])
+    assert index.search("karim", k=3) == []
 
 
 def test_no_match_gives_empty_list():

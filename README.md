@@ -20,7 +20,7 @@ Built for real chats: iPhone and Android exports, multi-line messages, shared fi
 - **Says "I couldn't find it"** instead of guessing; clearly off-topic questions skip the model entirely.
 - **Chat stats**: messages per person, per month and by hour of day, busiest day, active days.
 - **Private by default**: the app only listens on `localhost`, Streamlit usage statistics are off, and both the app and the command-line tools refuse an `OLLAMA_HOST` that points to another machine or a model that runs in Ollama's cloud.
-- **Evaluation script**: scores search and answers against a question set, so every change is measured.
+- **Evaluation**: 48 questions of six kinds compare embedding, keyword and hybrid search, and check the model's answers.
 - **Robust parser**: `.zip` or `.txt` exports, DD/MM and MM/DD dates, 12h/24h times, hidden Unicode marks, system messages, media placeholders, deleted messages.
 
 ## How it works
@@ -52,7 +52,7 @@ WhatsApp export (.zip / .txt)
 | Vector DB | ChromaDB (on disk) | No server needed; index is reused between runs |
 | Keyword search | Hand-written BM25 | ~100 lines, no extra dependency |
 | UI | Streamlit | A full web app in plain Python |
-| Tests | pytest (136 tests, incl. Streamlit `AppTest`), run by GitHub Actions on every push | Ollama is faked in tests, so they run in about two seconds |
+| Tests | pytest (185 tests, incl. Streamlit `AppTest`), run by GitHub Actions on every push | Ollama is faked in tests, so they run in about two seconds |
 
 No LangChain on purpose: the RAG pipeline is plain Python, so every step is visible and explainable.
 
@@ -118,25 +118,50 @@ Use a different model with `CHAT_MODEL=llama3.1:8b python -m src.qa ...`.
 
 ## Evaluation
 
-A question file lists, for each question, the text that holds the answer (`evidence`) and words the answer must contain:
+`sample_data/group_chat.txt` is a fictional 355-message group chat that mixes English, Banglish and Bangla, with many similar prices, dates and changed plans. Two question sets go with it:
+
+- `group_eval.json`: 30 questions, used while developing.
+- `group_eval_heldout.json`: 18 different questions about the same chat, kept aside and only used to check final results.
+
+Both cover six kinds of question: exact words, other words for the same thing, Banglish, Bangla, dates, and questions the chat can't answer. The questions were written before any score was seen; the lists of accepted answer words were widened once after a review (for example, "11" or "eleven").
 
 ```json
-{"question": "How much is the guesthouse per night?", "evidence": "Guesthouse is 2500 per night", "answer": ["2500"]}
+{"type": "synonym", "question": "How much did the vehicle for moving Sabbir's furniture cost?", "evidence": "pickup van thik korlam. 2800 nibe", "answer": ["2800"]}
 ```
+
+`evidence` is text from the message that holds the answer, and `answer` lists words a correct answer must contain (`"roof|rooftop"` accepts either).
 
 ```bash
-python -m src.evaluate sample_data/sample_chat.txt sample_data/sample_eval.json            # search only, seconds
-python -m src.evaluate sample_data/sample_chat.txt sample_data/sample_eval.json --answers  # also checks answers
+python -m src.evaluate sample_data/group_chat.txt sample_data/group_eval.json            # search only, seconds
+python -m src.evaluate sample_data/group_chat.txt sample_data/group_eval.json --answers  # also checks answers, minutes
 ```
 
-Results on a real 420-message code-mixed (English/Banglish/Bangla) chat, 13 questions:
+### Search
 
-| | Search found the right messages | Correct answers |
-|---|---|---|
-| Embeddings only | 6/10 | not measured |
-| **Hybrid (embeddings + BM25)** | **9/10** | **10/13** |
+**Hit@5**: how often the right message is in the 5 chunks given to the model. **MRR@5**: how high it ranks (1 for first place, 1/2 for second, ... 0 if missing), averaged. The chat has only 17 chunks, so picking 5 at random already scores about 35% Hit@5.
 
-The sample chat is small (2 chunks), so it checks the pipeline works but can't show ranking differences.
+| Hit@5 / MRR@5 | Embeddings only | Keywords only (BM25) | Hybrid |
+|---|---|---|---|
+| Main set (25 questions) | 64% / 0.55 | 76% / 0.62 | **80% / 0.63** |
+| Held-out set (15) | 73% / 0.47 | 60% / 0.41 | **73% / 0.49** |
+| Private real chat (10) | 60% / 0.46 | 80% / 0.68 | **90% / 0.70** |
+
+No single method wins everywhere, but hybrid is best or tied for best on all three. The gap to the runner-up is only one question or none, so these sets show that hybrid is the safe choice, not that it is far ahead.
+
+### Answers (qwen3:8b)
+
+| | Exact | Synonym | Banglish | Bangla | Date | Not in chat | All |
+|---|---|---|---|---|---|---|---|
+| Main set | 5/5 | 3/5 | 3/5 | 3/5 | 3/5 | 4/5 | **21/30** |
+| Held-out set | 3/3 | 1/3 | 1/3 | 2/3 | 1/3 | 1/3 | **9/18** |
+
+Each kind has only 3 to 5 questions, so the columns show where to look, not exact rates. Answers can also change slightly from run to run.
+
+What went wrong in the 18 failed answers:
+
+- **Search missed the message (9).** Mostly date questions ("What family news did Arif share on 25 November?"), Bangla questions about Banglish messages, and English questions about Banglish words ("vehicle" for "pickup van").
+- **The message was found but the answer was wrong (6).** For example, the model read "ligament e tan" (a sprain) as a broken leg, or answered in Bangla instead of English.
+- **The answer isn't in the chat, but the model made one up (3).** For example, it named "Pitha Hut", a rejected stall name, as a restaurant.
 
 ## Design decisions
 
@@ -170,5 +195,5 @@ src/
 tests/                pytest suite (run: python -m pytest -q)
 .github/workflows/    runs the tests on every push
 docs/                 demo GIF
-sample_data/          fake demo chat + its evaluation questions
+sample_data/          fake chats + their evaluation questions
 ```
