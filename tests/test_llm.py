@@ -12,14 +12,21 @@ def fake_list(*names, size=5_000_000_000):
 
 def test_all_models_ready(monkeypatch):
     monkeypatch.delenv("OLLAMA_HOST", raising=False)
-    monkeypatch.setattr(llm.client, "list", fake_list(llm.CHAT_MODEL, "nomic-embed-text:latest"))
+    monkeypatch.setattr(llm.client, "list", fake_list(llm.CHAT_MODEL, llm.EMBED_MODEL))
+    assert llm.setup_problem() is None
+
+
+def test_model_name_without_a_tag_means_latest(monkeypatch):
+    monkeypatch.delenv("OLLAMA_HOST", raising=False)
+    monkeypatch.setattr(llm, "EMBED_MODEL", "some-model")
+    monkeypatch.setattr(llm.client, "list", fake_list(llm.CHAT_MODEL, "some-model:latest"))
     assert llm.setup_problem() is None
 
 
 def test_missing_model_is_named(monkeypatch):
     monkeypatch.delenv("OLLAMA_HOST", raising=False)
     monkeypatch.setattr(llm.client, "list", fake_list(llm.CHAT_MODEL))
-    assert "ollama pull nomic-embed-text" in llm.setup_problem()
+    assert f"ollama pull {llm.EMBED_MODEL}" in llm.setup_problem()
 
 
 def test_ollama_not_running(monkeypatch):
@@ -39,7 +46,7 @@ def test_remote_ollama_host_is_refused(monkeypatch):
 def test_cloud_model_is_refused_even_if_not_downloaded(monkeypatch):
     # Ollama sends these names to its cloud without a pull
     monkeypatch.delenv("OLLAMA_HOST", raising=False)
-    monkeypatch.setattr(llm.client, "list", fake_list("nomic-embed-text:latest"))
+    monkeypatch.setattr(llm.client, "list", fake_list(llm.EMBED_MODEL))
     for name in ["gemma4:cloud", "gpt-oss:120b-cloud", "gemma4:Cloud"]:
         monkeypatch.setattr(llm, "CHAT_MODEL", name)
         assert "Ollama's cloud" in llm.setup_problem(), name

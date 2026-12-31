@@ -20,10 +20,11 @@ def case(answer, evidence="x"):
     return {"question": "q", "evidence": evidence, "answer": answer}
 
 
-def test_ranks_of_all_three_methods(monkeypatch):
-    monkeypatch.setattr(evaluate, "search_both_ways", lambda chat, q: ([1, 0], []))
+def test_ranks_of_all_methods(monkeypatch):
+    # Only the date search puts chunk 0 first
+    monkeypatch.setattr(evaluate, "search_all_ways", lambda chat, q: {"meaning": [1, 0], "keywords": [], "date": [0]})
     ranks = evaluate.check_retrieval(CHAT, case(["3000"], "entry FEE"))
-    assert ranks == {"meaning": 2, "keywords": None, "hybrid": 2}
+    assert ranks == {"meaning": 2, "keywords": None, "no date": 2, "hybrid": 1}
 
 
 def test_message_shared_by_two_chunks_counts_at_the_better_rank():
@@ -152,11 +153,11 @@ def test_main_with_only_not_in_chat_questions(monkeypatch, tmp_path, capsys):
 def test_main_prints_scores_per_type(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(evaluate, "exit_if_not_ready", lambda: None)
     monkeypatch.setattr(evaluate, "load_chat", lambda path, data: CHAT)
-    monkeypatch.setattr(evaluate, "search_both_ways", lambda chat, q: ([1, 0], [0]))
+    monkeypatch.setattr(evaluate, "search_all_ways", lambda chat, q: {"meaning": [1, 0], "keywords": [0], "date": []})
     monkeypatch.setattr(evaluate, "answer_question", lambda chat, q: ("It was 3000.", []))
     path = tmp_path / "cases.json"
     path.write_text(json.dumps([{"type": "exact", **case(["3000"], "3000")}, case([], None)]))
     evaluate.main(path, path, with_answers=True)
     lines = [line.split() for line in capsys.readouterr().out.splitlines()]
-    assert ["exact", "1", "100%", "/", "0.50", "100%", "/", "1.00", "100%", "/", "1.00"] in lines
+    assert ["exact", "1", "100%", "/", "0.50", "100%", "/", "1.00"] + ["100%", "/", "1.00"] * 2 in lines
     assert ["exact", "1/1"] in lines and ["other", "0/1"] in lines and ["ALL", "1/2"] in lines

@@ -2,6 +2,7 @@ import sys
 from dataclasses import dataclass
 
 from src.chunker import format_message, search_chunks
+from src.date_search import chunks_on_date, find_date
 from src.keyword_search import KeywordIndex
 from src.llm import EMBED_MODEL, exit_if_not_ready, print_stream, stream_llm
 from src.parser import parse_chat, read_export
@@ -15,10 +16,10 @@ CANDIDATES = 20  # chunks each search method suggests before combining
 RRF_K = 60  # standard constant for Reciprocal Rank Fusion (see combine_rankings)
 INDEX_VERSION = 4  # bump when what we store per chunk changes, so old indexes are rebuilt
 
-# Chunks further away than this are clearly unrelated (cosine distance). Loose on purpose: on a real
-# Banglish chat, related questions scored 0.25-0.50 and unrelated ones 0.48-0.57, so the ranges overlap
+# Chunks further away than this are clearly unrelated (cosine distance). Loose on purpose: on two test chats,
+# messages that answer a question scored 0.20-0.78 and unrelated questions 0.65-0.82, so the ranges overlap
 # and the model's "couldn't find it" instruction handles the rest.
-MAX_DISTANCE = 0.55
+MAX_DISTANCE = 0.75
 
 NOT_FOUND = "I couldn't find anything about that in the chat."
 
@@ -89,8 +90,8 @@ def join_excerpts(hits, messages):
 
 def combine_rankings(rankings):
     # Reciprocal Rank Fusion: each list gives a chunk 1 / (RRF_K + its rank) points.
-    # Only ranks are used, so the two methods' scores (distance vs BM25) never need to be compared.
-    # A chunk found by both methods usually beats the #1 of just one method: agreement wins.
+    # Only ranks are used, so the methods' scores (distance vs BM25) never need to be compared.
+    # A chunk found by several methods usually beats the #1 of just one method: agreement wins.
     points = {}
     for ranking in rankings:
         for rank, position in enumerate(ranking, start=1):
@@ -103,31 +104,41 @@ def combine_rankings(rankings):
     return [position for total, position in scored]
 
 
-def search_both_ways(chat, question):
-    # Chunk positions found by meaning (embeddings) and by keywords (BM25), each best first
+def search_by_date(chat, question, by_meaning):
+    # Chunks from the day named in the question ("22 September", "৯ অক্টোবর"), closest in meaning first
+    date = find_date(question)
+    if date is None:
+        return []
+    on_date = chunks_on_date(chat.messages, chat.chunks, date)
+    ranked = [position for position in by_meaning if position in on_date]
+    others = [position for position in on_date if position not in by_meaning]
+    return (ranked + others)[:CANDIDATES]
+
+
+def search_all_ways(chat, question):
+    # {search method: chunk positions, best first}
     by_meaning = []
     for position, distance in search(chat.collection, question, CANDIDATES):
         if distance <= MAX_DISTANCE:
             by_meaning.append(position)
-    # Keyword hits skip the distance check on purpose: an exact rare word is strong evidence
-    # even when the embedding misunderstands Banglish
-    by_keywords = chat.keywords.search(question, CANDIDATES)
-    return by_meaning, by_keywords
+    return {
+        "meaning": by_meaning,
+        # Keyword hits skip the distance check on purpose: an exact rare word is strong evidence
+        # even when the embedding misunderstands Banglish
+        "keywords": chat.keywords.search(question, CANDIDATES),
+        "date": search_by_date(chat, question, by_meaning),
+    }
 
 
 def find_relevant_chunks(chat, question):
-    # Hybrid search: both methods, combined
-    by_meaning, by_keywords = search_both_ways(chat, question)
-    best = combine_rankings([by_meaning, by_keywords])[:TOP_K]
+    # Hybrid search: all methods, combined
+    rankings = search_all_ways(chat, question)
+    best = combine_rankings(rankings.values())[:TOP_K]
 
     hits = []
     for position in sorted(best):  # chat order
         hit = dict(chat.chunks[position])
-        found_by = []
-        if position in by_meaning:
-            found_by.append("meaning")
-        if position in by_keywords:
-            found_by.append("keywords")
+        found_by = [method for method, ranking in rankings.items() if position in ranking]
         hit["found_by"] = " + ".join(found_by)  # shown with the sources
         hits.append(hit)
     return hits

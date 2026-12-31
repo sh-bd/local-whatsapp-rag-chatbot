@@ -16,8 +16,8 @@ Built for real chats: iPhone and Android exports, multi-line messages, shared fi
 - **Chat summary**: overview, key topics, a month-by-month timeline, decisions and who said what (map-reduce over long chats).
 - **Question answering (RAG)**: ask anything about the chat and get a short answer with citations like `(Tanvir, 2026-11-03)`.
 - **Streaming answers**: answers and summaries appear word by word while the model writes them, in the web app and the terminal. A **Stop** button ends a long answer early and keeps what was written.
-- **Hybrid search**: meaning (embeddings) + keywords (BM25), combined with Reciprocal Rank Fusion.
-- **Says "I couldn't find it"** instead of guessing; clearly off-topic questions skip the model entirely.
+- **Hybrid search**: meaning (multilingual embeddings) + keywords (BM25) + dates named in the question ("22 September", "৯ অক্টোবর"), combined with Reciprocal Rank Fusion.
+- **Says "I couldn't find it"** when the excerpts don't hold the answer; if the search finds nothing related, the model isn't asked at all.
 - **Chat stats**: messages per person, per month and by hour of day, busiest day, active days.
 - **Private by default**: the app only listens on `localhost`, Streamlit usage statistics are off, and both the app and the command-line tools refuse an `OLLAMA_HOST` that points to another machine or a model that runs in Ollama's cloud.
 - **Evaluation**: 48 questions of six kinds compare embedding, keyword and hybrid search, and check the model's answers.
@@ -32,8 +32,9 @@ WhatsApp export (.zip / .txt)
         |
    chunker.py ........... small overlapping chunks (for search) / large chunks (for summaries)
         |
-        +--> store.py ........... nomic-embed-text vectors in ChromaDB   (search by meaning)
+        +--> store.py ........... qwen3-embedding vectors in ChromaDB    (search by meaning)
         +--> keyword_search.py .. BM25 index                             (search by keywords)
+        +--> date_search.py ..... messages sent on the day in question   (search by date)
                     |
               qa.py: Reciprocal Rank Fusion -> top 5 chunks -> qwen3:8b -> answer + sources
 
@@ -48,11 +49,11 @@ WhatsApp export (.zip / .txt)
 | Part | Choice | Why |
 |---|---|---|
 | LLM | `qwen3:8b` via [Ollama](https://ollama.com) | Handled Banglish clearly better than `llama3.1:8b` in testing |
-| Embeddings | `nomic-embed-text` via Ollama | Small and fast, runs locally |
+| Embeddings | `qwen3-embedding:0.6b` via Ollama | Best of six local models tested on mixed English, Banglish and Bangla |
 | Vector DB | ChromaDB (on disk) | No server needed; index is reused between runs |
 | Keyword search | Hand-written BM25 | ~100 lines, no extra dependency |
 | UI | Streamlit | A full web app in plain Python |
-| Tests | pytest (185 tests, incl. Streamlit `AppTest`), run by GitHub Actions on every push | Ollama is faked in tests, so they run in about two seconds |
+| Tests | pytest (218 tests, incl. Streamlit `AppTest`), run by GitHub Actions on every push | Ollama is faked in tests, so they run in seconds |
 
 No LangChain on purpose: the RAG pipeline is plain Python, so every step is visible and explainable.
 
@@ -62,7 +63,7 @@ Requires Python 3.11+ and [Ollama](https://ollama.com/download).
 
 ```bash
 ollama pull qwen3:8b
-ollama pull nomic-embed-text
+ollama pull qwen3-embedding:0.6b
 
 git clone https://github.com/sh-bd/local-whatsapp-rag-chatbot.git
 cd local-whatsapp-rag-chatbot
@@ -120,7 +121,7 @@ Use a different model with `CHAT_MODEL=llama3.1:8b python -m src.qa ...`.
 
 `sample_data/group_chat.txt` is a fictional 355-message group chat that mixes English, Banglish and Bangla, with many similar prices, dates and changed plans. Two question sets go with it:
 
-- `group_eval.json`: 30 questions, used while developing.
+- `group_eval.json`: 30 questions, used while developing (for example, to choose the embedding model).
 - `group_eval_heldout.json`: 18 different questions about the same chat, kept aside and only used to check final results.
 
 Both cover six kinds of question: exact words, other words for the same thing, Banglish, Bangla, dates, and questions the chat can't answer. The questions were written before any score was seen; the lists of accepted answer words were widened once after a review (for example, "11" or "eleven").
@@ -140,33 +141,42 @@ python -m src.evaluate sample_data/group_chat.txt sample_data/group_eval.json --
 
 **Hit@5**: how often the right message is in the 5 chunks given to the model. **MRR@5**: how high it ranks (1 for first place, 1/2 for second, ... 0 if missing), averaged. The chat has only 17 chunks, so picking 5 at random already scores about 35% Hit@5.
 
-| Hit@5 / MRR@5 | Embeddings only | Keywords only (BM25) | Hybrid |
-|---|---|---|---|
-| Main set (25 questions) | 64% / 0.55 | 76% / 0.62 | **80% / 0.63** |
-| Held-out set (15) | 73% / 0.47 | 60% / 0.41 | **73% / 0.49** |
-| Private real chat (10) | 60% / 0.46 | 80% / 0.68 | **90% / 0.70** |
+| Hit@5 / MRR@5 | Embeddings only | Keywords only (BM25) | Both | Both + dates (used by the app) |
+|---|---|---|---|---|
+| Main set (25 questions) | 100% / 0.80 | 76% / 0.62 | 92% / 0.77 | **100% / 0.85** |
+| Held-out set (15) | 87% / 0.56 | 60% / 0.41 | 87% / 0.61 | **100% / 0.71** |
+| Private real chat (10) | 90% / 0.62 | 80% / 0.68 | 90% / 0.70 | **90% / 0.70** |
 
-No single method wins everywhere, but hybrid is best or tied for best on all three. The gap to the runner-up is only one question or none, so these sets show that hybrid is the safe choice, not that it is far ahead.
+The first version of the search used `nomic-embed-text` and no dates. The evaluation showed it was weakest on Bangla and date questions, which led to the two changes:
+
+| App search, Hit@5 / MRR@5 | First version | New embedding model | + dates |
+|---|---|---|---|
+| Main set | 80% / 0.63 | 92% / 0.77 | **100% / 0.85** |
+| Held-out set | 73% / 0.49 | 87% / 0.61 | **100% / 0.71** |
+| Private real chat | 90% / 0.70 | 90% / 0.70 | 90% / 0.70 |
+
+The private chat's questions name no dates, and its score did not change. A score of 100% on a chat of 17 chunks doesn't mean search never misses; longer chats are harder.
 
 ### Answers (qwen3:8b)
 
-| | Exact | Synonym | Banglish | Bangla | Date | Not in chat | All |
-|---|---|---|---|---|---|---|---|
-| Main set | 5/5 | 3/5 | 3/5 | 3/5 | 3/5 | 4/5 | **21/30** |
-| Held-out set | 3/3 | 1/3 | 1/3 | 2/3 | 1/3 | 1/3 | **9/18** |
+| | Exact | Synonym | Banglish | Bangla | Date | Not in chat | All | First version |
+|---|---|---|---|---|---|---|---|---|
+| Main set | 5/5 | 4/5 | 3/5 | 5/5 | 5/5 | 3/5 | **25/30** | 21/30 |
+| Held-out set | 3/3 | 1/3 | 2/3 | 2/3 | 2/3 | 1/3 | **11/18** | 9/18 |
 
 Each kind has only 3 to 5 questions, so the columns show where to look, not exact rates. Answers can also change slightly from run to run.
 
-What went wrong in the 18 failed answers:
+In the first version, half of the 18 failed answers were messages the search had missed. Now the search finds the message for every question in both sets, and the 12 failures left come from the language model:
 
-- **Search missed the message (9).** Mostly date questions ("What family news did Arif share on 25 November?"), Bangla questions about Banglish messages, and English questions about Banglish words ("vehicle" for "pickup van").
-- **The message was found but the answer was wrong (6).** For example, the model read "ligament e tan" (a sprain) as a broken leg, or answered in Bangla instead of English.
-- **The answer isn't in the chat, but the model made one up (3).** For example, it named "Pitha Hut", a rejected stall name, as a restaurant.
+- **It had the message but answered wrong (8).** For example, it read "ligament e tan" (a sprain) as a broken leg, or answered in Bangla instead of English.
+- **The answer isn't in the chat, but it made one up (4).** For example, it gave the price of a moving van as the cost of an x-ray.
 
 ## Design decisions
 
-- **Hybrid search.** `nomic-embed-text` is trained mostly on English, so Banglish messages often rank low by meaning. BM25 finds exact rare words ("presentation", "Overleaf") and fixed most misses. Words that appear in most chunks (like the participants' names) are ignored, and a small stemmer matches "papers" with "paper".
-- **Reciprocal Rank Fusion.** Combines the two result lists using ranks only, so cosine distances and BM25 scores never need to be put on the same scale.
+- **Hybrid search.** Embeddings find messages with the same meaning in other words or another language, but can miss exact names and numbers. BM25 finds exact rare words, but only if the question uses the same ones. Words that appear in most chunks (like the participants' names) are ignored, and a small stemmer matches "papers" with "paper".
+- **Embedding model.** Six local models were compared on the main question set and a private real chat. On its own, `qwen3-embedding:0.6b` found the right message most often on the main set (25 of 25) and tied for first on the private chat (9 of 10).
+- **Dates.** Embeddings and keywords are both poor at "What happened on 9 October?". When a question names a day and month in English, Banglish or Bangla, the chunks from that day become a third ranking. It raises them but doesn't hide the rest, because a question about 21 August may be answered in a message from the 20th.
+- **Reciprocal Rank Fusion.** Combines the rankings using positions only, so cosine distances and BM25 scores never need to be put on the same scale.
 - **Overlapping chunks** (~1500 chars, 3 messages of overlap) keep a question and its reply together. Each chunk remembers which messages it holds, so the prompt contains every message once, in chat order.
 - **Citations and refusal.** The prompt asks for `(sender, date)` after each fact and "couldn't find it" when the excerpts don't answer the question.
 - **Local-only check.** Ollama's cloud models are used through the local server, so checking the host isn't enough. They are recognised by name (`:cloud`, `-cloud`) and by size: a cloud model is only a pointer of a few hundred bytes, which also catches one that was renamed. Proxy settings such as `HTTP_PROXY` are ignored too, since they could route even `localhost` requests through another machine. For extra protection, turn cloud features off in Ollama itself with `OLLAMA_NO_CLOUD=1`.
@@ -188,6 +198,7 @@ src/
   llm.py              Ollama chat + embeddings
   store.py            ChromaDB index and semantic search
   keyword_search.py   BM25 keyword search
+  date_search.py      finds a date in the question and that day's chunks
   qa.py               hybrid retrieval + question answering (CLI)
   summarizer.py       map-reduce summary (CLI)
   evaluate.py         search / answer evaluation (CLI)

@@ -1,5 +1,6 @@
 import math
 import re
+import unicodedata
 from collections import Counter
 
 # Common English words that say nothing about what is being searched for
@@ -47,12 +48,16 @@ def stem(word):
     return word
 
 
-def tokenize(text):
-    # "Salma's papers were accepted!" -> ["salma", "paper", "accept"]
+def split_words(text):
     # Typed Bangla often has invisible joiner characters inside words; remove them so words stay whole
     text = text.replace("\N{ZERO WIDTH NON-JOINER}", "").replace("\N{ZERO WIDTH JOINER}", "")
-    words = WORD.findall(text.lower())
-    return [stem(w) for w in words if w not in STOPWORDS]
+    # Letters like "য়" can be stored in two ways; NFC makes them the same
+    return WORD.findall(unicodedata.normalize("NFC", text.lower()))
+
+
+def tokenize(text):
+    # "Salma's papers were accepted!" -> ["salma", "paper", "accept"]
+    return [stem(w) for w in split_words(text) if w not in STOPWORDS]
 
 
 class KeywordIndex:
