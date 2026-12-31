@@ -1,9 +1,10 @@
+import re
 import sys
 from dataclasses import dataclass
 
 from src.chunker import format_message, search_chunks
 from src.date_search import chunks_on_date, find_date
-from src.keyword_search import KeywordIndex
+from src.keyword_search import KeywordIndex, split_words
 from src.llm import EMBED_MODEL, exit_if_not_ready, print_stream, stream_llm
 from src.parser import parse_chat, read_export
 from src.store import build_index, get_collection, make_chat_id, search
@@ -22,6 +23,16 @@ INDEX_VERSION = 4  # bump when what we store per chunk changes, so old indexes a
 MAX_DISTANCE = 0.75
 
 NOT_FOUND = "I couldn't find anything about that in the chat."
+
+GREETING = "Hi! Ask me anything about this chat, in English, Bangla or Banglish."
+
+# Words of a plain "hello", with repeated letters written once ("helo" also covers "hellooo", see is_greeting)
+GREETING_WORDS = {
+    "hi", "hy", "hey", "hye", "helo", "hlw", "hlo", "salam", "slm", "asalamu", "asalam", "alaikum", "asalamualaikum",
+    "হাই", "হেই", "হ্যালো", "হেলো", "সালাম", "আসালামু", "আলাইকুম", "আসালামুআলাইকুম",
+}
+# Words that can follow a greeting ("hi bhai") but aren't one by themselves
+GREETING_EXTRAS = {"there", "bhai", "vai", "bro", "apu", "ভাই", "আপু"}
 
 SYSTEM = (
     "You answer questions about a WhatsApp chat using ONLY the chat excerpts given. "
@@ -144,9 +155,18 @@ def find_relevant_chunks(chat, question):
     return hits
 
 
+def is_greeting(text):
+    # True only when nothing is asked: "hey", "Hiii bhai", but not "hi, when is the bus?"
+    words = {re.sub(r"(.)\1+", r"\1", word) for word in split_words(text)}
+    return bool(words & GREETING_WORDS) and words <= GREETING_WORDS | GREETING_EXTRAS
+
+
 def stream_answer(chat, question):
     # Returns (pieces of the answer, hits). The search runs now; the model starts writing
     # only when the pieces are read, so the UI can show each piece as soon as it arrives.
+    if is_greeting(question):
+        return iter([GREETING]), []
+
     hits = find_relevant_chunks(chat, question)
     if not hits:
         return iter([NOT_FOUND]), []  # nothing related, so don't ask the model at all

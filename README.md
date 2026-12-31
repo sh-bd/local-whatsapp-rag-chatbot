@@ -17,10 +17,10 @@ Built for real chats: iPhone and Android exports, multi-line messages, shared fi
 - **Question answering (RAG)**: ask anything about the chat and get a short answer with citations like `(Tanvir, 2026-11-03)`.
 - **Streaming answers**: answers and summaries appear word by word while the model writes them, in the web app and the terminal. A **Stop** button ends a long answer early and keeps what was written.
 - **Hybrid search**: meaning (multilingual embeddings) + keywords (BM25) + dates named in the question ("22 September", "৯ অক্টোবর"), combined with Reciprocal Rank Fusion.
-- **Says "I couldn't find it"** when the excerpts don't hold the answer; if the search finds nothing related, the model isn't asked at all.
+- **Says "I couldn't find it"** when the excerpts don't hold the answer; if the search finds nothing related, the model isn't asked at all. A plain "hi" gets a greeting back, not a search.
 - **Chat stats**: messages per person, per month and by hour of day, busiest day, active days.
 - **Private by default**: the app only listens on `localhost`, Streamlit usage statistics are off, and both the app and the command-line tools refuse an `OLLAMA_HOST` that points to another machine or a model that runs in Ollama's cloud.
-- **Evaluation**: 48 questions of six kinds compare embedding, keyword and hybrid search, and check the model's answers.
+- **Evaluation**: 63 questions of six kinds compare embedding, keyword and hybrid search, and check the model's answers.
 - **Robust parser**: `.zip` or `.txt` exports, DD/MM and MM/DD dates, 12h/24h times, hidden Unicode marks, system messages, media placeholders, deleted messages.
 
 ## How it works
@@ -36,7 +36,7 @@ WhatsApp export (.zip / .txt)
         +--> keyword_search.py .. BM25 index                             (search by keywords)
         +--> date_search.py ..... messages sent on the day in question   (search by date)
                     |
-              qa.py: Reciprocal Rank Fusion -> top 5 chunks -> qwen3:8b -> answer + sources
+              qa.py: Reciprocal Rank Fusion -> top 5 chunks -> gemma4:12b -> answer + sources
 
    summarizer.py: notes per chunk (map) -> merge notes (reduce) -> final structured summary
    stats.py:      counts per person / month / hour
@@ -48,12 +48,12 @@ WhatsApp export (.zip / .txt)
 
 | Part | Choice | Why |
 |---|---|---|
-| LLM | `qwen3:8b` via [Ollama](https://ollama.com) | Handled Banglish clearly better than `llama3.1:8b` in testing |
+| LLM | `gemma4:12b-it-qat` via [Ollama](https://ollama.com) | Of four local models tested, the only one that never made up an answer |
 | Embeddings | `qwen3-embedding:0.6b` via Ollama | Best of six local models tested on mixed English, Banglish and Bangla |
 | Vector DB | ChromaDB (on disk) | No server needed; index is reused between runs |
 | Keyword search | Hand-written BM25 | ~100 lines, no extra dependency |
 | UI | Streamlit | A full web app in plain Python |
-| Tests | pytest (218 tests, incl. Streamlit `AppTest`), run by GitHub Actions on every push | Ollama is faked in tests, so they run in seconds |
+| Tests | pytest (233 tests, incl. Streamlit `AppTest`), run by GitHub Actions on every push | Ollama is faked in tests, so they run in seconds |
 
 No LangChain on purpose: the RAG pipeline is plain Python, so every step is visible and explainable.
 
@@ -62,7 +62,7 @@ No LangChain on purpose: the RAG pipeline is plain Python, so every step is visi
 Requires Python 3.11+ and [Ollama](https://ollama.com/download).
 
 ```bash
-ollama pull qwen3:8b
+ollama pull gemma4:12b-it-qat   # both models together need about 9 GB of free memory
 ollama pull qwen3-embedding:0.6b
 
 git clone https://github.com/sh-bd/local-whatsapp-rag-chatbot.git
@@ -115,16 +115,17 @@ Bot: 2500 taka per night (Tanvir, 2026-11-03).
   source: 05 Nov 2026 21:16 - 20 Nov 2026 22:35 (found by meaning)
 ```
 
-Use a different model with `CHAT_MODEL=llama3.1:8b python -m src.qa ...`.
+On a computer with less memory, use the smaller model: `ollama pull gemma4:e4b-it-qat`, then start any command with `CHAT_MODEL=gemma4:e4b-it-qat`, e.g. `CHAT_MODEL=gemma4:e4b-it-qat streamlit run app.py`.
 
 ## Evaluation
 
-`sample_data/group_chat.txt` is a fictional 355-message group chat that mixes English, Banglish and Bangla, with many similar prices, dates and changed plans. Two question sets go with it:
+`sample_data/group_chat.txt` is a fictional 355-message group chat that mixes English, Banglish and Bangla, with many similar prices, dates and changed plans. Three question sets go with it:
 
 - `group_eval.json`: 30 questions, used while developing (for example, to choose the embedding model).
+- `group_eval_not_in_chat.json`: 15 trap questions the chat can't answer, though it has something similar (another hospital, another rent). Used with the main set to choose the language model.
 - `group_eval_heldout.json`: 18 different questions about the same chat, kept aside and only used to check final results.
 
-Both cover six kinds of question: exact words, other words for the same thing, Banglish, Bangla, dates, and questions the chat can't answer. The questions were written before any score was seen; the lists of accepted answer words were widened once after a review (for example, "11" or "eleven").
+The main and held-out sets cover six kinds of question: exact words, other words for the same thing, Banglish, Bangla, dates, and questions the chat can't answer. The questions were written before any score was seen; the lists of accepted answer words were widened once after a review (for example, "11" or "eleven"), and "does not state" was later added to the accepted ways of saying "not in the chat".
 
 ```json
 {"type": "synonym", "question": "How much did the vehicle for moving Sabbir's furniture cost?", "evidence": "pickup van thik korlam. 2800 nibe", "answer": ["2800"]}
@@ -157,24 +158,32 @@ The first version of the search used `nomic-embed-text` and no dates. The evalua
 
 The private chat's questions name no dates, and its score did not change. A score of 100% on a chat of 17 chunks doesn't mean search never misses; longer chats are harder.
 
-### Answers (qwen3:8b)
+### Answers
 
-| | Exact | Synonym | Banglish | Bangla | Date | Not in chat | All | First version |
-|---|---|---|---|---|---|---|---|---|
-| Main set | 5/5 | 4/5 | 3/5 | 5/5 | 5/5 | 3/5 | **25/30** | 21/30 |
-| Held-out set | 3/3 | 1/3 | 2/3 | 2/3 | 2/3 | 1/3 | **11/18** | 9/18 |
+Four local models answered the main set and the not-in-chat set, 45 questions, three times each (temperature 0.2, same prompt and search results):
 
-Each kind has only 3 to 5 questions, so the columns show where to look, not exact rates. Answers can also change slightly from run to run.
+| Model | Main set (30 × 3) | Not-in-chat set (15 × 3) | All | Memory |
+|---|---|---|---|---|
+| **`gemma4:12b-it-qat`** (used by the app) | 87/90 | **45/45** | **132/135** | 8.0 GB |
+| `qwen3.5:9b` | **89/90** | 41/45 | 130/135 | 6.0 GB |
+| `gemma4:e4b-it-qat` | 83/90 | 42/45 | 125/135 | 3.3 GB |
+| `qwen3:8b` (used before) | 75/90 | 30/45 | 105/135 | 6.9 GB |
 
-In the first version, half of the 18 failed answers were messages the search had missed. Now the search finds the message for every question in both sets, and the 12 failures left come from the language model:
+The search had found the right message for every question, so the differences come from the models. The first two are close; `gemma4:12b-it-qat` was chosen because it never made up an answer to a question the chat can't answer. The memory is for the language model alone; the search model takes another 1.2 GB.
 
-- **It had the message but answered wrong (8).** For example, it read "ligament e tan" (a sprain) as a broken leg, or answered in Bangla instead of English.
-- **The answer isn't in the chat, but it made one up (4).** For example, it gave the price of a moving van as the cost of an x-ray.
+The held-out questions were then asked once, with the chosen model:
+
+| | Exact | Synonym | Banglish | Bangla | Date | Not in chat | All | With `qwen3:8b` | First version |
+|---|---|---|---|---|---|---|---|---|---|
+| Held-out set | 3/3 | 3/3 | 2/3 | 3/3 | 3/3 | 3/3 | **17/18** | 11/18 | 9/18 |
+
+Each kind has only 3 questions, so the columns show where to look, not exact rates. In the one failure, the model had the message saying where the lost sunglasses were found, but said it couldn't find it.
 
 ## Design decisions
 
 - **Hybrid search.** Embeddings find messages with the same meaning in other words or another language, but can miss exact names and numbers. BM25 finds exact rare words, but only if the question uses the same ones. Words that appear in most chunks (like the participants' names) are ignored, and a small stemmer matches "papers" with "paper".
 - **Embedding model.** Six local models were compared on the main question set and a private real chat. On its own, `qwen3-embedding:0.6b` found the right message most often on the main set (25 of 25) and tied for first on the private chat (9 of 10).
+- **A better model instead of a longer prompt.** A prompt that made the model copy the message before answering was tested on the same 45 questions. It lowered the score of three of the four models (`qwen3:8b` from 105 to 95 of 135) and gained the chosen model only 3 of 135 answers, all to one question. That wasn't worth a more complicated answer format, so the simple prompt stayed.
 - **Dates.** Embeddings and keywords are both poor at "What happened on 9 October?". When a question names a day and month in English, Banglish or Bangla, the chunks from that day become a third ranking. It raises them but doesn't hide the rest, because a question about 21 August may be answered in a message from the 20th.
 - **Reciprocal Rank Fusion.** Combines the rankings using positions only, so cosine distances and BM25 scores never need to be put on the same scale.
 - **Overlapping chunks** (~1500 chars, 3 messages of overlap) keep a question and its reply together. Each chunk remembers which messages it holds, so the prompt contains every message once, in chat order.
