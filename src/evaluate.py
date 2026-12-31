@@ -10,7 +10,7 @@ from src.qa import TOP_K, answer_question, combine_rankings, load_chat, search_a
 # Ways to say the chat has no answer: "couldn't find", "does not mention", "no information", "never mentions"...
 NOT_FOUND = re.compile(
     r"(n't|not|no|never|nothing|unable to) (\w+ ){0,3}?"
-    r"(find|found|mention|say|specif|contain|provide|information|answer|know|have|include|see|record)"
+    r"(find|found|mention|say|state|specif|contain|provide|information|answer|know|have|include|see|record)"
     r"|পাইনি|উল্লেখ নেই|তথ্য নেই"
 )
 

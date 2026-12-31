@@ -188,6 +188,33 @@ def test_unrelated_question_skips_the_model(monkeypatch):
     assert prompts == []
 
 
+@pytest.mark.parametrize("text, greeting", [
+    ("hye", True),
+    ("Hiii!", True),
+    ("Hellooo there", True),
+    ("hey bhai", True),
+    ("Assalamu alaikum", True),
+    ("আসসালামু আলাইকুম", True),
+    ("হ্যালো", True),
+    ("hi, when is the bus?", False),
+    ("bhai", False),  # not a greeting by itself
+    ("Who said hello first?", False),
+    ("👋", False),
+    ("", False),
+])
+def test_greetings(text, greeting):
+    assert qa.is_greeting(text) == greeting
+
+
+def test_greeting_skips_the_search_and_the_model(monkeypatch):
+    calls = []
+    monkeypatch.setattr(qa, "find_relevant_chunks", lambda chat, question: calls.append(question))
+    monkeypatch.setattr(qa, "stream_llm", lambda prompt, system: calls.append(prompt))
+    chat = qa.Chat(make_messages(1), chunks=[], collection=None, keywords=None)
+    assert qa.answer_question(chat, "hye") == (qa.GREETING, [])
+    assert calls == []
+
+
 def test_overlapping_chunks_give_each_message_once():
     msgs = make_messages(5)
     excerpts = qa.join_excerpts([make_hit(3, 4), make_hit(0, 3)], msgs)

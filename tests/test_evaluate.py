@@ -90,6 +90,7 @@ def test_expected_words(answer, expected, correct):
     ("The chat does not say how old she is.", True),
     ("I don't know.", True),
     ("The chat never mentions it.", True),
+    ("The excerpts do not state which team won.", True),
     ("Nothing in the chat mentions this.", True),
     ("The chat has no record of it.", True),
     ("No. The chat does not mention it.", True),
@@ -130,6 +131,15 @@ def test_sample_evidence_is_in_exactly_one_message(chat_file, questions_file):
     for c in evaluate.load_cases(SAMPLES / questions_file):
         if c["evidence"]:
             assert len(evaluate.evidence_positions(messages, c["evidence"])) == 1, c["question"]
+
+
+def test_not_in_chat_questions_are_new_and_marked_unanswerable():
+    cases = evaluate.load_cases(SAMPLES / "group_eval_not_in_chat.json")
+    assert all(c["type"] == "not_in_chat" and c["evidence"] is None for c in cases)
+    questions = [c["question"] for c in cases]
+    for other in ["group_eval.json", "group_eval_heldout.json"]:
+        questions += [c["question"] for c in evaluate.load_cases(SAMPLES / other)]
+    assert len(set(questions)) == len(questions)  # no question is in two sets
 
 
 def test_main_stops_when_evidence_is_not_in_the_chat(monkeypatch, tmp_path):

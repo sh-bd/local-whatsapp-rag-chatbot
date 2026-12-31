@@ -4,9 +4,9 @@ from urllib.parse import urlparse
 
 from ollama import Client
 
-# qwen3:8b handles Bangla/Banglish better than llama3.1:8b (tested on a real chat)
-# Override with an environment variable, e.g. CHAT_MODEL=llama3.1:8b
-CHAT_MODEL = os.getenv("CHAT_MODEL", "qwen3:8b")
+# Of four local models tested, the only one that never made up an answer (see README); needs ~8 GB of memory
+# Override with an environment variable, e.g. CHAT_MODEL=gemma4:e4b-it-qat on a smaller computer
+CHAT_MODEL = os.getenv("CHAT_MODEL", "gemma4:12b-it-qat")
 
 # Small multilingual model that turns text into vectors (lists of 1024 numbers) for search
 EMBED_MODEL = "qwen3-embedding:0.6b"
@@ -33,7 +33,7 @@ def build_messages(prompt, system=None):
 
 
 def ask_llm(prompt, system=None):
-    # Waits for the whole answer. think=False turns off the slow "reasoning" mode of models like qwen3
+    # Waits for the whole answer. think=False turns off the slow "reasoning" mode of models that have one
     response = client.chat(model=CHAT_MODEL, messages=build_messages(prompt, system), options=OPTIONS, think=False)
     return response.message.content.strip()
 
