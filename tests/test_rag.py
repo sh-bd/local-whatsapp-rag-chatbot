@@ -12,7 +12,7 @@ def make_messages(count):
     return [Message(datetime(2026, 11, 1, 10, i % 60), "Ali", f"message number {i}") for i in range(count)]
 
 
-def fake_embed(texts, prefix):
+def fake_embed(texts):
     # Tiny fake vectors: texts mentioning "bus" point one way, the rest another
     return [[1.0, 0.0] if "bus" in t.lower() else [0.0, 1.0] for t in texts]
 
@@ -62,9 +62,9 @@ def test_index_and_search(tmp_path, monkeypatch):
 def test_same_chat_is_not_indexed_twice(tmp_path, monkeypatch):
     calls = []
 
-    def counting_embed(texts, prefix):
+    def counting_embed(texts):
         calls.append(texts)
-        return fake_embed(texts, prefix)
+        return fake_embed(texts)
 
     monkeypatch.setattr(store, "embed", counting_embed)
     chunks = make_chunks(1)
@@ -262,6 +262,12 @@ def test_far_chunks_without_keywords_are_dropped(monkeypatch):
     assert qa.find_relevant_chunks(chat, "capital of France?") == []
 
 
+def test_distance_limit_fits_the_embedding_model(monkeypatch):
+    # Right answers were measured up to about 0.7, and clearly unrelated text around 0.8
+    chat = make_chat(["hello", "bye"], monkeypatch, distances=[0.7, 0.8])
+    assert [h["text"] for h in qa.find_relevant_chunks(chat, "greeting?")] == ["hello"]
+
+
 def test_hits_come_back_in_chat_order(monkeypatch):
     chat = make_chat(["a1", "b2", "c3"], monkeypatch, distances=[0.4, 0.2, 0.3])
     hits = qa.find_relevant_chunks(chat, "anything")
@@ -285,6 +291,35 @@ def test_found_by_labels(monkeypatch):
     labels = {h["text"]: h["found_by"] for h in qa.find_relevant_chunks(chat, "overleaf")}
     assert labels["overleaf premium"] == "meaning + keywords"
     assert labels["kal dekha hobe"] == "meaning"
+
+
+def test_date_in_question_finds_that_day(monkeypatch):
+    # Neither meaning nor keywords find the message sent on that day
+    chat = make_chat([f"text {i}" for i in range(10)], monkeypatch, distances=[0.3] * 9 + [0.9])
+    chat.messages[9].time = datetime(2026, 9, 22, 11, 48)
+    assert "text 9" not in [h["text"] for h in qa.find_relevant_chunks(chat, "what happened?")]
+    hits = qa.find_relevant_chunks(chat, "what happened on 22 September?")
+    assert [h["found_by"] for h in hits if h["text"] == "text 9"] == ["date"]
+
+
+def test_chunks_of_a_day_are_ordered_by_meaning(monkeypatch):
+    chat = make_chat(["a", "b", "c", "d"], monkeypatch, distances=[])
+    assert qa.search_by_date(chat, "1 November?", by_meaning=[2, 0]) == [2, 0, 1, 3]
+    assert qa.search_by_date(chat, "no date here", by_meaning=[2, 0]) == []
+
+
+def test_question_gets_the_model_instruction(tmp_path, monkeypatch):
+    embedded = []
+
+    def recording_embed(texts):
+        embedded.extend(texts)
+        return fake_embed(texts)
+
+    monkeypatch.setattr(store, "embed", recording_embed)
+    collection = store.get_collection("chat_test", db_path=str(tmp_path))
+    store.build_index(collection, make_chunks(1))
+    store.search(collection, "bus?", k=1)
+    assert embedded == ["chunk 0", store.QUESTION_PREFIX + "bus?"]
 
 
 def test_equal_rank_totals_keep_chat_order():

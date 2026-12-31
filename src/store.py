@@ -3,7 +3,7 @@ from pathlib import Path
 
 import chromadb
 
-from src.llm import embed
+from src.llm import QUESTION_PREFIX, embed
 
 # Always inside the project folder, no matter where the program is started from
 DB_PATH = str(Path(__file__).parent.parent / "chroma_db")
@@ -47,7 +47,7 @@ def build_index(collection, chunks, on_progress=None):
             ids.append(str(start + n))  # id = the chunk's position in the chunk list
             texts.append(chunk["text"])
 
-        vectors = embed(texts, "search_document")
+        vectors = embed(texts)
         collection.add(ids=ids, documents=texts, embeddings=vectors)
         if on_progress:
             on_progress(start + len(batch), len(chunks))
@@ -59,7 +59,7 @@ def search(collection, question, k):
     if k < 1 or collection.count() == 0:
         return []
 
-    question_vector = embed([question], "search_query")
+    question_vector = embed([QUESTION_PREFIX + question])
     result = collection.query(query_embeddings=question_vector, n_results=min(k, collection.count()))
 
     positions = [int(chunk_id) for chunk_id in result["ids"][0]]  # ids are the chunk positions

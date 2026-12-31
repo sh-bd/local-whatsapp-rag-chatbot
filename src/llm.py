@@ -8,8 +8,11 @@ from ollama import Client
 # Override with an environment variable, e.g. CHAT_MODEL=llama3.1:8b
 CHAT_MODEL = os.getenv("CHAT_MODEL", "qwen3:8b")
 
-# Small model that turns text into vectors (lists of 768 numbers) for search
-EMBED_MODEL = "nomic-embed-text"
+# Small multilingual model that turns text into vectors (lists of 1024 numbers) for search
+EMBED_MODEL = "qwen3-embedding:0.6b"
+
+# This model expects an instruction before a question; stored text needs none
+QUESTION_PREFIX = "Instruct: Given a question about a chat, retrieve the messages that answer it\nQuery:"
 
 # num_ctx = how many tokens the model can read at once (Ollama's default is small)
 # 12k leaves room for a Bangla chunk (~6k tokens) plus the prompt and a long answer
@@ -103,9 +106,7 @@ def print_stream(pieces):
     print()
 
 
-def embed(texts, prefix):
-    # nomic-embed-text expects a task prefix: "search_document" for stored text, "search_query" for questions
-    # It reads at most 2048 tokens and Ollama silently ignores the rest. Our ~1500-char chunks fit,
-    # but a single very long message (5000+ chars) is kept whole, so its end isn't searchable.
-    inputs = [f"{prefix}: {t}" for t in texts]
-    return client.embed(model=EMBED_MODEL, input=inputs).embeddings
+def embed(texts):
+    # Ollama reads at most 4096 tokens here and silently ignores the rest. Our ~1500-char chunks fit,
+    # but a single very long message is kept whole, so its end isn't searchable by meaning.
+    return client.embed(model=EMBED_MODEL, input=texts).embeddings

@@ -90,3 +90,7 @@ def test_zero_width_joiners_do_not_split_bangla_words():
 def test_stemmer_handles_eed_past_tense():
     assert stem("agreed") == stem("agree") == stem("agreeing")
     assert stem("freed") == stem("free")
+
+
+def test_both_ways_to_store_a_bangla_letter_are_the_same_word():
+    assert tokenize("\u09df") == tokenize("\u09af\u09bc")

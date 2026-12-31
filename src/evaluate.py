@@ -5,7 +5,7 @@ import sys
 import time
 
 from src.llm import exit_if_not_ready
-from src.qa import TOP_K, answer_question, combine_rankings, load_chat, search_both_ways
+from src.qa import TOP_K, answer_question, combine_rankings, load_chat, search_all_ways
 
 # Ways to say the chat has no answer: "couldn't find", "does not mention", "no information", "never mentions"...
 NOT_FOUND = re.compile(
@@ -17,7 +17,8 @@ NOT_FOUND = re.compile(
 # Turns ১৭ into 17: the model sometimes copies Bangla digits
 BANGLA_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
 
-METHODS = ["meaning", "keywords", "hybrid"]
+# "hybrid" is what the app uses: meaning + keywords + date; "no date" shows what the date search adds
+METHODS = ["meaning", "keywords", "no date", "hybrid"]
 
 # A citation like "(Tanvir, 2026-11-03)" or "[Tanvir, 3 Nov]": brackets with a name, a comma and a date
 MONTH = (
@@ -77,12 +78,13 @@ def random_hit_chance(chat, case):
 
 
 def check_retrieval(chat, case):
-    # Returns {method: rank of the evidence}, searching once for all three methods
-    by_meaning, by_keywords = search_both_ways(chat, case["question"])
+    # Returns {method: rank of the evidence}, searching once for all methods
+    found = search_all_ways(chat, case["question"])
     rankings = {
-        "meaning": by_meaning,
-        "keywords": by_keywords,
-        "hybrid": combine_rankings([by_meaning, by_keywords]),
+        "meaning": found["meaning"],
+        "keywords": found["keywords"],
+        "no date": combine_rankings([found["meaning"], found["keywords"]]),
+        "hybrid": combine_rankings(found.values()),
     }
     positions = evidence_positions(chat.messages, case["evidence"])
     return {method: rank_of_evidence(chat, rankings[method], positions) for method in METHODS}
