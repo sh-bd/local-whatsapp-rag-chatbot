@@ -117,6 +117,16 @@ Bot: 2500 taka per night (Tanvir, 2026-11-03).
 
 On a computer with less memory, use the smaller model: `ollama pull gemma4:e4b-it-qat`, then start any command with `CHAT_MODEL=gemma4:e4b-it-qat`, e.g. `CHAT_MODEL=gemma4:e4b-it-qat streamlit run app.py`.
 
+### Delete stored chats
+
+The search index, which includes the chat's text, is kept unencrypted in `chroma_db/` (git-ignored) and stays there after the app closes. To remove every indexed chat, stop the app and delete the folder:
+
+```bash
+rm -rf chroma_db
+```
+
+The index is built again the next time you open a chat.
+
 ## Evaluation
 
 `sample_data/group_chat.txt` is a fictional 355-message group chat that mixes English, Banglish and Bangla, with many similar prices, dates and changed plans. Three question sets go with it:
